@@ -1,0 +1,98 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>static routing UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="static-routing"></div>
+<div id="b" class="protocol-demo" data-protocol="static-routing" data-family="ipv6"></div>
+<div id="c" class="protocol-demo" data-protocol="static-routing" data-mode="quiz" data-questions="A > 10.2.200.40; A > 10.2.64.1"></div>
+<div id="d" class="protocol-demo" data-protocol="static-routing" data-family="ipv6" data-mode="quiz" data-links="R1-R2, R2-R3, R2-R4, R3-R4" data-positions="R1:90,180; R2:250,180; R3:420,290; R4:420,70"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/static_routing.js"></script>
+<script>
+var out = [], fails = 0;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function $(id) { return document.getElementById(id); }
+function q(root, sel) { return root.querySelector(sel); }
+function qa(root, sel) { return root.querySelectorAll(sel); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function btn(root, label) { return Array.prototype.filter.call(qa(root, "button"), function (b) { return b.textContent === label; })[0]; }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = $("a");
+  check(qa(a, ".st-node").length === 6 && qa(a, ".st-host").length === 5 && qa(a, ".st-card").length === 6 && /10\.1\.64\.0\/18/.test(txt(q(a, '.st-card[data-card="R1"]'))) && /172\.16\.1\.1\/30/.test(txt(q(a, '.st-card[data-card="R1"]'))), "IPv4 network, tables and interfaces");
+  var sel = q(a, "select"), dst = q(a, 'input[aria-label="Destination address"]');
+  sel.value = "A"; dst.value = "10.2.200.40";
+  click(btn(a, "Send a packet"));
+  check(/Step 1 of 6/.test(txt(q(a, ".rt-status"))) && /A sends a packet to 10\.2\.200\.40/.test(txt(q(a, ".rt-log"))), "send: first step is the start");
+  click(btn(a, "Next step"));
+  check(q(a, ".st-node.st-cur").getAttribute("data-r") === "R1" && /Longest prefix: 10\.2\.128\.0\/17 \(17 bits\)/.test(txt(q(a, ".rt-log"))) && qa(q(a, '.st-card[data-card="R1"]'), "tr.st-best").length === 1 && qa(q(a, '.st-card[data-card="R1"]'), "tr.st-match").length === 2, "R1: the /17 is the best, two other entries match");
+  click(btn(a, "Run to the end"));
+  check(/delivered to the host D after crossing R1 → R3 → R5 → R6/.test(txt(q(a, ".rt-log"))) && qa(a, ".st-arrow").length >= 4, "packet delivered, arrows drawn");
+  // loop with TTL
+  dst.value = "10.2.64.1"; click(btn(a, "Send a packet")); click(btn(a, "Run to the end"));
+  check(/TTL expired at/.test(txt(q(a, ".rt-log"))) && /looping/.test(txt(q(a, ".rt-log"))), "loop: the TTL expires");
+  // traceroute
+  dst.value = "10.2.200.40"; click(btn(a, "Traceroute"));
+  click(btn(a, "Finish this probe"));
+  check(/1 10\.1\.0\.1/.test(txt(q(a, ".st-out"))) && /traceroute prints: 1 10\.1\.0\.1/.test(txt(q(a, ".rt-log"))), "probe 1: R1 answers with its LAN address");
+  click(btn(a, "Finish this probe")); click(btn(a, "Finish this probe"));
+  check(/3 172\.16\.5\.2/.test(txt(q(a, ".st-out"))) && /ICMP time exceeded/.test(txt(q(a, ".rt-log"))), "probe 3: 172.16.5.2");
+  click(btn(a, "Run to the end"));
+  check(/5 10\.2\.200\.40/.test(txt(q(a, ".st-out"))) && /traceroute has reached the destination/.test(txt(q(a, ".rt-log"))) && /-- done --/.test(txt(q(a, ".st-out"))), "traceroute reaches D");
+  // step a reply: the reply goes through other routers
+  dst.value = "10.2.64.1"; click(btn(a, "Traceroute")); click(btn(a, "Run to the end"));
+  check(/looping/.test(txt(q(a, ".st-out"))) && /172\.16\.6\.1/.test(txt(q(a, ".st-out"))), "loop traceroute");
+  dst.value = "8.8.8.8"; click(btn(a, "Traceroute")); click(btn(a, "Run to the end"));
+  check(/4 \*/.test(txt(q(a, ".st-out"))) && /discard route drops the probe silently/.test(txt(q(a, ".rt-log"))), "discard: stars");
+  // clicking a host chooses the source
+  click(q(a, '.st-host[data-host="C"]')); check(sel.value === "C", "click a host");
+  click(btn(a, "Clear")); check(qa(a, ".st-arrow").length === 0, "clear");
+  // IPv6
+  var b = $("b");
+  check(/2001:db8:ffff:1::1\/64/.test(txt(q(b, '.st-card[data-card="R1"]'))) && /2001:db8:1:100::\/56/.test(txt(q(b, '.st-card[data-card="R3"]'))), "IPv6 tables");
+  var db = q(b, 'input[aria-label="Destination address"]'); q(b, "select").value = "A"; db.value = "2001:db8:2:c800::40";
+  click(btn(b, "Traceroute")); click(btn(b, "Run to the end"));
+  check(/5 2001:db8:2:c800::40/.test(txt(q(b, ".st-out"))) && /1 2001:db8:1:1::1/.test(txt(q(b, ".st-out"))), "IPv6 traceroute");
+  db.value = "2001:db8::zz"; click(btn(b, "Send a packet")); check(/not a valid IPv6 address/.test(txt(q(b, ".rt-err"))), "invalid IPv6 destination");
+  // quiz
+  var c = $("c");
+  check(/Host A/.test(txt(q(c, ".st-q"))) && /10\.2\.200\.40/.test(txt(q(c, ".st-q"))) && /1 \/ 2/.test(txt(q(c, ".st-q"))), "quiz question");
+  ["R1", "R2", "R4", "R6"].forEach(function (r) { click(q(c, '.st-node[data-r="' + r + '"]')); });
+  check(qa(c, ".st-num").length === 4 && /R1 → R2 → R4 → R6/.test(txt(q(c, ".st-chips"))), "path chips (R1 R2 R4 R6 is the /16 path, wrong)");
+  var os = q(c, "select[data-q=outcome]"); os.value = "delivered"; os.dispatchEvent(new Event("change", { bubbles: true }));
+  click(btn(c, "Check"));
+  check(/Not quite/.test(txt(q(c, ".st-fb"))) && /R1 → R3 → R5 → R6/.test(txt(q(c, ".st-fb"))) && /score: 0 \/ 1/.test(txt(q(c, ".st-q"))), "wrong answer explained: the /17 goes through R3 and R5");
+  check(/Longest prefix: 10\.2\.128\.0\/17/.test(txt(q(c, ".rt-log"))), "hop by hop explanation");
+  click(btn(c, "Next question"));
+  check(/10\.2\.64\.1/.test(txt(q(c, ".st-q"))) && qa(c, ".st-num").length === 0, "second question");
+  ["R1", "R2", "R4", "R5", "R4"].forEach(function (r) { click(q(c, '.st-node[data-r="' + r + '"]')); });
+  os = q(c, "select[data-q=outcome]"); os.value = "loop"; os.dispatchEvent(new Event("change", { bubbles: true }));
+  click(btn(c, "Check"));
+  check(/Correct/.test(txt(q(c, ".st-fb"))) && /score: 1 \/ 2/.test(txt(q(c, ".st-q"))), "loop answered correctly");
+  click(btn(c, "Next question"));
+  check(/1 \/ \d+/.test(txt(q(c, ".st-q"))) && /score: 1 \/ 2/.test(txt(q(c, ".st-q"))), "new questions keep the score");
+  // a topology and tables given with several lines (as the directive options in Sphinx)
+  var d = $("d");
+  d.setAttribute("data-lans", "R1: 2001:db8:a::/48\nR3: 2001:db8:b::/49\nR4: 2001:db8:b:8000::/49");
+  d.setAttribute("data-hosts", "A: R1 2001:db8:a::10\nB: R3 2001:db8:b::20\nC: R4 2001:db8:b:8000::30");
+  d.setAttribute("data-routes", "R1: 2001:db8:b::/48 via R2, default via R2\nR2: 2001:db8:a::/48 via R1, 2001:db8:b::/48 via R3, 2001:db8:b:8000::/49 via R4, default discard\nR3: 2001:db8:a::/48 via R4, 2001:db8:b:8000::/49 via R4, default via R2\nR4: 2001:db8:a::/48 via R3, 2001:db8:b::/49 via R3, default via R2");
+  d.setAttribute("data-questions", "A > 2001:db8:b:8000::30\nB > 2001:db8:a::10");
+  ProtoDemo.protocols["static-routing"](d);
+  check(qa(d, ".st-node").length === 4 && qa(d, ".st-host").length === 3 && /A.*2001:db8:b:8000::30/.test(txt(q(d, ".st-q"))) && /1 \/ 2/.test(txt(q(d, ".st-q"))), "multi-line options: 4 routers, 3 hosts, 2 questions");
+  ["R1", "R2", "R4"].forEach(function (r) { click(q(d, '.st-node[data-r="' + r + '"]')); });
+  var od = q(d, "select[data-q=outcome]"); od.value = "delivered"; od.dispatchEvent(new Event("change", { bubbles: true })); click(btn(d, "Check"));
+  check(/Correct/.test(txt(q(d, ".st-fb"))), "A -> C: R1 R2 R4 (the /49 is longer than the /48)");
+  click(btn(d, "Next question"));
+  ["R3", "R4", "R3"].forEach(function (r) { click(q(d, '.st-node[data-r="' + r + '"]')); });
+  od = q(d, "select[data-q=outcome]"); od.value = "loop"; od.dispatchEvent(new Event("change", { bubbles: true })); click(btn(d, "Check"));
+  check(/Correct/.test(txt(q(d, ".st-fb"))), "B -> A loops between R3 and R4");
+  // errors
+  function bad(attrs) { var d = document.createElement("div"); Object.keys(attrs).forEach(function (k) { d.setAttribute("data-" + k, attrs[k]); }); document.body.appendChild(d); ProtoDemo.protocols["static-routing"](d); return txt(q(d, ".rt-err")); }
+  check(/host bits set/.test(bad({ links: "R1-R2", lans: "R1: 10.0.0.5/24", hosts: "", routes: "" })), "host bits error");
+  check(/not a router directly connected/.test(bad({ links: "R1-R2, R2-R3", lans: "", hosts: "", routes: "R1: 10.0.0.0/8 via R3" })), "next hop error");
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); }
+$("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok");
+});
+</script>
+</body></html>

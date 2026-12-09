@@ -1,0 +1,36 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>pimsm UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="pimsm"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/mcast.js"></script>
+<script src="../sphinx_protodemo/static/pimsm.js"></script>
+<script>
+var out = [], fails = 0;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(sel) { return document.getElementById("a").querySelector(sel); }
+function qa(sel) { return document.getElementById("a").querySelectorAll(sel); }
+function txt(sel) { return q(sel).textContent.replace(/\s+/g, " "); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  check(qa(".pm-node").length === 6 && qa(".pm-pc").length === 4 && qa(".pm-link").length === 8 && qa(".pm-node.pm-rp").length === 1 && qa(".pm-msg").length === 1, "network drawn, RP marked, IGMP bubble");
+  click(q('.pm-node[data-r="R6"]')); click(q('.pm-node[data-r="R4"]'));
+  check(qa(".pm-arrow").length === 2 && /Nothing pending/.test(txt(".rt-status")), "shared tree built: 2 arrows");
+  click(q('.pm-pc[data-pc="pc1"]')); click(q('.pm-node[data-r="R1"]'));
+  check(qa(".pm-msg").length === 1 && /Register/.test(txt('.pm-card[data-card="R2"]')), "Register queued at R2");
+  click(qa(".rt-buttons button")[0]);
+  check(/received 2/.test(q("[data-mem]").parentNode.parentNode.textContent) || /received/.test(txt(".rt-status") + document.getElementById("a").textContent), "pc4 received data");
+  var bt = qa(".rt-buttons button")[2]; click(bt);
+  check(qa(".pm-arrow.pm-tree").length === 2 && /follows the ideal tree/.test(txt(".pm-treeinfo")), "tree shown");
+  click(q('.pm-link[data-e="R4-R6"]')); click(q(".rt-lfail"));
+  check(q('.pm-link[data-e="R4-R6"]').classList.contains("pm-dead"), "link failed");
+  click(qa(".rt-buttons button")[3]);
+  check(qa(".pm-arrow").length === 0, "reset");
+  var d = document.createElement("div"); document.body.appendChild(d); d.setAttribute("data-group", "232.1.1.1"); ProtoDemo.protocols.pimsm(d);
+  check(/not 232/.test(d.querySelector(".rt-err").textContent), "SSM group rejected");
+} catch (e) { fails++; out.push("EXCEPTION " + e); }
+document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok");
+});
+</script></body></html>

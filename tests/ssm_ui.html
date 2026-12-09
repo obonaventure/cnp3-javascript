@@ -1,0 +1,76 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ssm UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="ssm"></div>
+<div id="b" class="protocol-demo" data-protocol="ssm" data-links="R1-R2:1/9, R2-R3:1" data-pcs="a: R1, b: R3" data-subscriptions="b: a" data-group="232.9.9.9"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/mcast.js"></script>
+<script src="../sphinx_protodemo/static/ssm.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+function node(a, r) { click(q(a, '.ss-node[data-r="' + r + '"]')); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a");
+  check(a.querySelectorAll(".ss-node").length === 6 && a.querySelectorAll(".ss-pc").length === 4 && a.querySelectorAll(".ss-link").length === 8 && a.querySelectorAll(".ss-card").length === 6, "network drawn");
+  check(a.querySelectorAll(".ss-msg").length === 1 && /IGMP report INCLUDE \(pc1\) from pc4/.test(txt(q(a, '.ss-card[data-card="R6"]'))) && q(a, '.ss-node[data-r="R6"]').classList.contains("ss-pend") && /Unicast routing table/.test(txt(q(a, '.ss-card[data-card="R6"]'))), "the initial IGMP report waits at R6");
+  check(a.querySelectorAll("input[data-sub]").length === 12 && q(a, 'input[data-sub="pc4|pc1"]').checked && !q(a, 'input[data-sub="pc3|pc1"]').checked, "subscription check boxes");
+  // flooding does not exist: a packet from pc1 before the tree is dropped
+  click(q(a, '.ss-pc[data-pc="pc1"]')); node(a, "R1");
+  check(/no state \(pc1, 232\.1\.1\.1\): the packet is dropped \(PIM-SSM never floods/.test(txt(q(a, ".rt-log"))), "no state: dropped, not flooded");
+  // build the tree
+  node(a, "R6");
+  check(/R6 creates the state \(pc1, 232\.1\.1\.1\): iif = R4/.test(txt(q(a, ".rt-log"))) && /R6 sends a Join\(pc1, 232\.1\.1\.1\) to R4/.test(txt(q(a, ".rt-log"))) && a.querySelectorAll(".ss-msg.ss-data").length === 1, "R6 creates the state and sends a Join to R4");
+  node(a, "R4"); node(a, "R2"); node(a, "R1");
+  check(/iif is the link to the source pc1/.test(txt(q(a, ".rt-log"))) && /Nothing pending/.test(txt(q(a, ".rt-status"))) && a.querySelectorAll(".ss-arrow").length === 4, "the Joins reach the source's router: 4 arrows");
+  // tree button
+  var bt = a.querySelectorAll(".rt-buttons button")[1], sel = q(a, ".rt-buttons select");
+  check(/Show the multicast tree/.test(bt.textContent) && sel.options.length === 4 && q(a, ".ss-treeinfo").style.display === "none", "tree controls");
+  click(bt);
+  check(/Hide the multicast tree/.test(bt.textContent) && /R1→R2, R2→R4, R4→R6, R6→pc4/.test(txt(q(a, ".ss-treeinfo"))) && /follows the ideal tree/.test(txt(q(a, ".ss-treeinfo"))) && a.querySelectorAll(".ss-arrow.ss-tree").length === 4 && Array.prototype.every.call(a.querySelectorAll(".ss-arrow.ss-tree"), function (l) { return /^url\(#ss-t\d\)$/.test(l.getAttribute("marker-end")); }), "tree shown with arrows");
+  click(bt);
+  // data follows the tree
+  click(q(a, '.ss-pc[data-pc="pc1"]')); click(a.querySelectorAll(".rt-buttons button")[0]);
+  check(/delivers the packet #\d+ to pc4: it receives the channel \(pc1, 232\.1\.1\.1\)/.test(txt(q(a, ".rt-log"))) && /received 1/.test(txt(q(a, 'input[data-sub="pc4|pc1"]').parentNode.parentNode)), "pc4 receives the packet");
+  // a second receiver subscribes: the Join stops at R4
+  var cb = q(a, 'input[data-sub="pc3|pc1"]'); cb.checked = true; cb.dispatchEvent(new Event("change", { bubbles: true }));
+  check(/pc3 subscribes to the channel \(pc1, 232\.1\.1\.1\)/.test(txt(q(a, ".rt-log"))) && a.querySelectorAll(".ss-msg.ss-igmp").length === 1, "pc3 subscribes: an I bubble at R4");
+  node(a, "R4");
+  check(/R4 adds pc3 to the oif list of \(pc1, 232\.1\.1\.1\); the state already exists: no Join is sent/.test(txt(q(a, ".rt-log"))) && /Nothing pending/.test(txt(q(a, ".rt-status"))), "R4 adds the receiver without a Join");
+  // leave
+  cb = q(a, 'input[data-sub="pc4|pc1"]'); cb.checked = false; cb.dispatchEvent(new Event("change", { bubbles: true }));
+  node(a, "R6");
+  check(/removes the state \(pc1, 232\.1\.1\.1\)/.test(txt(q(a, ".rt-log"))) && a.querySelectorAll(".ss-msg.ss-prune").length === 1, "R6 removes its state and prunes R4");
+  node(a, "R4");
+  check(/R4 removes R6 from the oif list/.test(txt(q(a, ".rt-log"))) && /oif = pc3|pc3/.test(txt(q(a, '.ss-card[data-card="R4"]'))), "R4 keeps pc3");
+  // link failure: re-homing
+  click(q(a, '.ss-link[data-e="R2-R4"]'));
+  check(q(a, ".rt-linkedit.rt-open") && /Link R2–R4/.test(txt(q(a, ".rt-linkedit"))), "link panel");
+  click(q(a, ".rt-lfail"));
+  check(q(a, '.ss-link[data-e="R2-R4"]').classList.contains("ss-dead") && /R4 changes the iif of \(pc1, 232\.1\.1\.1\) from R2 to R5/.test(txt(q(a, ".rt-log"))) && /R4 sends a Join\(pc1, 232\.1\.1\.1\) to R5/.test(txt(q(a, ".rt-log"))), "failure: R4 joins through R5");
+  click(a.querySelectorAll(".rt-buttons button")[0]);
+  click(q(a, '.ss-pc[data-pc="pc1"]')); click(a.querySelectorAll(".rt-buttons button")[0]);
+  check(/received 1/.test(txt(q(a, 'input[data-sub="pc3|pc1"]').parentNode.parentNode)) && /R3|R5/.test(txt(q(a, '.ss-card[data-card="R5"]'))), "pc3 receives through the new tree");
+  click(q(a, ".rt-lrestore")); click(q(a, ".rt-lclose"));
+  // reset, then the asymmetric one
+  click(a.querySelectorAll(".rt-buttons button")[2]);
+  check(a.querySelectorAll(".ss-arrow").length === 0 && a.querySelectorAll(".ss-msg").length === 1, "reset");
+  var b = document.getElementById("b");
+  check(b.querySelectorAll(".ss-link .ss-la").length === 2 && b.querySelectorAll(".ss-link text.rt-cost").length === 3 && b.querySelectorAll("input")[4].value === "232.9.9.9", "asymmetric link: two arrows; the group 232.9.9.9");
+  click(b.querySelectorAll(".rt-buttons button")[0]); click(q(b, '.ss-pc[data-pc="a"]')); click(b.querySelectorAll(".rt-buttons button")[0]);
+  check(/received 1/.test(txt(b)), "delivery on the asymmetric network");
+  function bad(attrs) { var d = document.createElement("div"); d.className = "protocol-demo"; Object.keys(attrs).forEach(function (k) { d.setAttribute("data-" + k, attrs[k]); }); document.body.appendChild(d); ProtoDemo.protocols.ssm(d); return txt(q(d, ".rt-err")); }
+  check(/SSM address/.test(bad({ group: "224.1.1.1" })), "ASM group rejected");
+  check(/Subscriptions/.test(bad({ subscriptions: "pc4: pc4" })) && /Subscriptions/.test(bad({ subscriptions: "zz: pc1" })), "bad subscriptions rejected");
+  check(/must be connected/.test(bad({ links: "R1-R2, R3-R4", pcs: "a: R1", subscriptions: "" })), "disconnected rejected");
+  finish();
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+</script>
+</body></html>

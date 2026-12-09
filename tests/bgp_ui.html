@@ -1,0 +1,79 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>bgp UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="bgp" data-delay="0"></div>
+<div id="b" class="protocol-demo" data-protocol="bgp" data-delay="0" data-links="A>D, B>D, A=B, A>X, B>Y" data-leakers="D"></div>
+<div id="c" class="protocol-demo" data-protocol="bgp" data-delay="0" data-links="A>D, B>D, A=B, A>X, B>Y" data-leakers="D" data-rfc9234="none"></div>
+<div id="d" class="protocol-demo" data-protocol="bgp" data-delay="60" data-links="A>B, B>C"></div>
+<pre id="result">RUNNING</pre>
+<script>
+window.requestAnimationFrame = function (cb) { return setTimeout(function () { cb(performance.now()); }, 16); };
+window.cancelAnimationFrame = function (id) { clearTimeout(id); };
+</script>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/bgp.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+// the rows of the table of an AS: [mark, prefix, path, from, pref, otc]
+function rows(root, r) {
+  var out2 = [], trs = root.querySelectorAll('.rt-card[data-r="' + r + '"] tr');
+  Array.prototype.forEach.call(trs, function (tr) { var td = tr.querySelectorAll("td"); if (td.length === 6) out2.push(Array.prototype.map.call(td, function (x) { return x.textContent.replace(/\s*\(.*\)$/, ""); })); });
+  return out2;
+}
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a"), bt = a.querySelectorAll(".rt-buttons button");
+  check(a.querySelectorAll(".rt-node").length === 7 && a.querySelectorAll(".rt-link").length === 8 && a.querySelectorAll(".rt-link.bgp-sc").length === 2, "7 ASes, 8 links, 2 shared-cost");
+  check(a.querySelectorAll(".rt-card tr.rt-empty").length === 7, "empty tables");
+  click(q(a, '.rt-node[data-r="E"]'));   // E announces 10.5.0.0/16
+  check(/originates/.test(q(a, ".rt-log").textContent) && q(a, '.rt-node[data-r="E"] .bgp-pfx').textContent === "10.5.0.0/16", "E originates its prefix");
+  var re = rows(a, "C");
+  check(re.length >= 1 && re[0][0] === ">" && re[0][2] === "E" && re[0][4] === "300", "C has the route of its customer E (LOCAL_PREF 300): " + JSON.stringify(re));
+  check(rows(a, "G").length === 2 && rows(a, "G")[0][0] === ">" && rows(a, "G")[0][2] === "C E" && rows(a, "G")[1][2] === "D C E" && rows(a, "G")[1][0] === "", "G (customer of C and D) hears two routes from its providers, both LOCAL_PREF 100, and keeps the shorter one (C E): " + JSON.stringify(rows(a, "G")));
+  check(/Decision process/.test(q(a, ".rt-log").textContent) && /LOCAL_PREF|AS_PATH|router ID/.test(q(a, ".rt-log").textContent), "the decision process is in the log");
+  check(q(a, ".bgp-pick select").value === "10.5.0.0/16" && a.querySelectorAll(".bgp-arrow").length === 6, "best routes drawn: 6 arrows (every AS but E): " + a.querySelectorAll(".bgp-arrow").length);
+  check(/all 7 ASes have a route/.test(q(a, ".rt-status").textContent), "status: everyone has a route");
+  // valley-free: A (provider of C) learns from its customer C; B learns from its peer A; D from B? (D is a customer of B and a peer of C)
+  var rd = rows(a, "D");
+  check(rd.some(function (r) { return r[0] === ">" && r[2] === "C E" && r[4] === "200" && r[5] === "C"; }), "D: best route via its peer C (LOCAL_PREF 200), OTC = C: " + JSON.stringify(rd));
+  check(/Not advertised to/.test(q(a, ".rt-log").textContent), "the log explains the export rule");
+  // fail link C>E: everything loses the route
+  click(q(a, '.rt-link[data-e="C-E"] .rt-hit'));
+  check(q(a, ".rt-linkedit").classList.contains("rt-open"), "link editor opens");
+  click(q(a, ".rt-lfail"));
+  check(q(a, '.rt-link[data-e="C-E"]').classList.contains("rt-down") && /1 of 7 ASes have a route/.test(q(a, ".rt-status").textContent), "link failed: only E itself has a route: " + q(a, ".rt-status").textContent);
+  check(rows(a, "A").length === 0 && rows(a, "G").length === 0, "the route is gone everywhere");
+  click(q(a, ".rt-lrestore"));
+  check(rows(a, "A").length === 1 && /all 7 ASes/.test(q(a, ".rt-status").textContent), "restored: the route is back");
+  click(bt[2]);
+  check(a.querySelectorAll(".rt-card tr.rt-empty").length === 7 && a.querySelectorAll(".rt-down").length === 0, "reset");
+  click(bt[0]);
+  check(/all 7 ASes have a route/.test(q(a, ".rt-status").textContent) && a.querySelectorAll(".rt-entry").length > 7, "every AS announces: all 7 prefixes reach all ASes");
+
+  // route leak with RFC 9234 (b) and without (c)
+  var b = document.getElementById("b"), c = document.getElementById("c");
+  [b, c].forEach(function (x) { click(q(x, '.rt-node[data-r="X"]')); });
+  var xp = q(b, '.rt-node[data-r="X"] .bgp-pfx').textContent;
+  var rb = rows(b, "B"), rc = rows(c, "B");
+  check(rb.some(function (r) { return r[0] === ">" && r[2] === "A X"; }) && rb.some(function (r) { return r[0] === "✗" && r[2] === "D A X"; }), "with RFC 9234, B rejects the leaked route (D A X) and keeps A X: " + JSON.stringify(rb));
+  check(rc.some(function (r) { return r[0] === ">" && r[2] === "D A X" && r[4] === "300"; }), "without OTC, B prefers the leaked route through its customer D: " + JSON.stringify(rc));
+  check(/route leak/.test(q(b, ".rt-log").textContent) && !/route leak/.test(q(c, ".rt-log").textContent), "the log names the leak only where it is detected");
+  check(b.querySelectorAll(".bgp-leak").length === 1 && /leaker/.test(q(b, '.rt-card[data-r="D"]').textContent), "D is drawn as a leaker");
+
+  // animated: message in flight lost when the session fails
+  var d = document.getElementById("d");
+  click(q(d, '.rt-node[data-r="C"]'));
+  check(d.querySelectorAll(".rt-chip").length === 1, "one UPDATE in flight");
+  click(q(d, '.rt-link[data-e="B-C"] .rt-hit')); click(q(d, ".rt-lfail"));
+  setTimeout(function () {
+    check(/is lost/.test(q(d, ".rt-log").textContent) && rows(d, "B").length === 0 && rows(d, "A").length === 0, "the UPDATE is lost, nobody learned the route");
+    finish();
+  }, 400);
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+</script>
+</body></html>

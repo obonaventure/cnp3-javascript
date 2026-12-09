@@ -1,0 +1,82 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ls-transient UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="ls-transient"></div>
+<div id="b" class="protocol-demo" data-protocol="ls-transient" data-links="A-B:1, B-C:1, A-C:3" data-events="B-C"></div>
+<div id="c" class="protocol-demo" data-protocol="ls-transient" data-ecmp="0"></div>
+<div id="d" class="protocol-demo" data-protocol="ls-transient" data-links="A-B:1/5, B-C:1, A-C:3" data-events="A-B:2/7"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/ls_transient.js"></script>
+<script>
+var out = [], fails = 0;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function $(id) { return document.getElementById(id); }
+function q(r, s) { return r.querySelector(s); }
+function qa(r, s) { return r.querySelectorAll(s); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function btn(r, label) { return Array.prototype.filter.call(qa(r, "button"), function (b) { return b.textContent === label; })[0]; }
+function node(r, n) { return q(r, '.rt-node[data-r="' + n + '"]'); }
+function link(r, e) { return q(r, '.rt-link[data-e="' + e + '"]'); }
+function cell(r, s, d) { return q(r, 'td[data-s="' + s + '"][data-d="' + d + '"]'); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = $("a");
+  check(qa(a, ".rt-node").length === 6 && qa(a, ".rt-link").length === 6 && qa(a, ".rt-cm td[data-s]").length === 30 && qa(a, ".rt-cm td.rt-c-ok").length === 30, "6 routers, 6 links, the matrix is shown at once: 30 green cells");
+  check(/up to date/.test(txt(q(a, ".rt-status"))) && qa(a, ".rt-node.rt-news").length === 0, "start: every table is up to date");
+  // fail B-C
+  click(link(a, "B-C"));
+  check(q(a, ".rt-linkedit.rt-open") && /Link B–C/.test(txt(q(a, ".rt-linkedit"))) && q(a, ".rt-lrepair").disabled && !q(a, ".rt-lfail").disabled, "link panel: repair is disabled while the link is up");
+  click(q(a, ".rt-lfail"));
+  check(link(a, "B-C").classList.contains("rt-down") && /No routing table has changed yet/.test(txt(q(a, ".rt-log"))) && /originate new LSPs \(seq 2 and 2\)/.test(txt(q(a, ".rt-log"))), "B-C fails: LSPs flooded, nothing updated");
+  check(qa(a, ".rt-node.rt-news").length === 6 && /6 routers with an out-of-date/.test(txt(q(a, ".rt-status"))) && qa(a, ".lt-stale").length === 6, "the six routers are out of date (red outline)");
+  check(qa(a, ".rt-cm td.rt-c-blackhole").length > 0 && qa(a, ".rt-cm td.rt-c-loop").length === 0 && qa(a, ".rt-cm td.rt-c-ok").length < 30, "blackholes, no loop yet");
+  check(!!q(a, "details.lt-box") && /predict/.test(txt(q(a, "details.lt-box summary"))), "spoiler box");
+  // A updates alone: loop A-F-A for A -> C
+  click(node(a, "A"));
+  check(cell(a, "A", "C").classList.contains("lt-partial") && /50%/.test(txt(cell(a, "A", "C"))) && /Loops: .*A→C \(A → F → A, 50 % of the flows\)/.test(txt(q(a, ".rt-log"))) && !node(a, "A").classList.contains("rt-news") && /A/.test(txt(q(a, ".lt-order"))), "ECMP: A updates alone: A → C is partly delivered (F has two next hops: half of the flows loop A → F → A, half are delivered)");
+  click(cell(a, "A", "C"));
+  check(qa(a, ".rt-loopl").length >= 1 && qa(a, ".rt-path").length >= 3 && /2 paths/.test(txt(q(a, ".rt-conn-path"))) && /A → F → E → D → C: delivered \(50 % of the flows\)/.test(txt(q(a, ".rt-conn-path"))) && /50 % of the flows are delivered/.test(txt(q(a, ".rt-conn-path"))), "click on the cell: both branches are drawn (loop in purple, the delivered branch in blue)");
+  check(/partly delivered/.test(txt(q(a, ".rt-status"))) && !/0 with a loop/.test(txt(q(a, ".rt-status"))), "status counts the partly delivered pairs and the loops");
+  click(node(a, "F"));
+  check(!cell(a, "A", "C").classList.contains("lt-partial"), "F updates: A → C no longer has a looping branch");
+  click(btn(a, "Explore the update orders"));
+  check(/possible orders/.test(txt(a)) && /A loop-free order/.test(txt(a)) && /4 routers must update/.test(txt(a)) && /so there are 24 possible orders/.test(txt(a)), "explore");
+  click(btn(a, "Update all the routing tables"));
+  check(qa(a, ".rt-cm td.rt-c-ok").length === 30 && /up to date/.test(txt(q(a, ".rt-status"))) && qa(a, ".rt-node.rt-news").length === 0, "all updated: 30 delivered");
+  // repair
+  check(q(a, ".rt-linkedit.rt-open"), "the link stays selected");
+  check(!q(a, ".rt-lrepair").disabled, "repair is enabled for a failed link");
+  click(q(a, ".rt-lrepair"));
+  check(/is repaired/.test(txt(q(a, ".rt-log"))) && qa(a, ".rt-node.rt-news").length > 0, "repair: tables out of date again");
+  // cost change
+  q(a, ".rt-lcost").value = "9"; click(q(a, ".rt-lset"));
+  check(/changes its cost from 1 to 9/.test(txt(q(a, ".rt-log"))) && /9/.test(txt(link(a, "B-C"))), "cost change");
+  q(a, ".rt-lcost").value = "99"; click(q(a, ".rt-lset"));
+  check(/whole number/.test(txt(q(a, ".rt-lerr"))), "cost error");
+  click(btn(a, "Reset"));
+  check(qa(a, ".rt-cm td.rt-c-ok").length === 30 && !q(a, ".lt-order"), "reset");
+  // events option
+  var b = $("b");
+  check(link(b, "B-C").classList.contains("rt-down") && /Link B–C fails/.test(txt(q(b, ".rt-log"))) && qa(b, ".rt-node.rt-news").length === 3, "events option: B-C failed at the start, tables out of date");
+  // without ECMP: the loop is total
+  var c = $("c"); click(link(c, "B-C")); click(q(c, ".rt-lfail")); click(node(c, "A"));
+  check(cell(c, "A", "C").classList.contains("rt-c-loop") && !qa(c, ".lt-partial").length && !/partly/.test(txt(q(c, ".rt-status"))), "no ECMP: A → C is a plain loop");
+  // asymmetric costs
+  var d = $("d");
+  check(/1\/5|2\/7/.test(txt(link(d, "A-B"))) && /2\/7/.test(txt(link(d, "A-B"))), "the link label shows the two costs 2/7");
+  click(link(d, "A-B"));
+  check(/A→B 2, B→A 7/.test(txt(q(d, ".rt-linkedit"))) && /A→B/.test(txt(q(d, ".lt-from"))) && /B→A/.test(txt(q(d, ".lt-to"))), "the panel shows both directions");
+  q(d, ".rt-lcost").value = "3"; q(d, ".rt-lcost2").value = "4"; click(q(d, ".rt-lset"));
+  check(/changes its cost from 2\/7 to 3\/4/.test(txt(q(d, ".rt-log"))) && /3\/4/.test(txt(link(d, "A-B"))), "set the two costs: 3/4");
+  q(d, ".rt-lcost").value = "6"; q(d, ".rt-lcost2").value = ""; click(q(d, ".rt-lset"));
+  check(/to 6\b/.test(txt(q(d, ".rt-log"))) && !/\//.test(txt(q(link(d, "A-B"), ".rt-cost"))), "one cost: symmetric");
+  // errors
+  function bad(attrs) { var d = document.createElement("div"); Object.keys(attrs).forEach(function (k) { d.setAttribute("data-" + k, attrs[k]); }); document.body.appendChild(d); ProtoDemo.protocols["ls-transient"](d); return txt(q(d, ".rt-err")); }
+  check(/there is no link/.test(bad({ events: "A-D" })) && /Links: expected/.test(bad({ links: "A_B" })), "errors");
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); }
+$("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok");
+});
+</script>
+</body></html>

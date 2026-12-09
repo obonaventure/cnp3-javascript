@@ -1,0 +1,67 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ibgp-sr UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="ibgp-sr"></div>
+<div id="b" class="protocol-demo" data-protocol="ibgp-sr" data-links="X-Y:1, Y-Z:1" data-core="Y" data-sessions="X~Z" data-external="Z: 100" data-prefixsid="Z=9000" data-originatorsrgb="no"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/bgp.js"></script>
+<script src="../sphinx_protodemo/static/ibgp.js"></script>
+<script src="../sphinx_protodemo/static/ibgp_sr.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a");
+  check(a.querySelectorAll(".sr-node").length === 7 && a.querySelectorAll(".sr-node.sr-core").length === 3 && a.querySelectorAll(".sr-sessg").length === 6 && a.querySelectorAll(".sr-link").length === 7 && a.querySelectorAll(".sr-ext").length === 3, "network drawn: 3 BGP-free routers, 6 sessions among the 4 BGP routers");
+  check(a.querySelectorAll(".sr-card").length === 7 && /BGP: none/.test(txt(q(a, '.sr-card[data-r="C1"]'))) && /SRGB 16000–23999/.test(txt(q(a, '.sr-card[data-r="C1"]'))), "cards: the core has no BGP table, SRGB shown");
+  var tbl = a.querySelectorAll(".sr-t")[0];
+  check(/blackhole|–|✓/.test(txt(q(a, ".sr-panel"))) && a.querySelectorAll(".sr-panel tr[data-src]").length === 4, "path table for the 4 BGP routers");
+  click(q(a, '.sr-ext[data-r="E2"]')); click(q(a, '.sr-node[data-r="E1"]')); click(q(a, '.sr-node[data-r="E3"]'));
+  check(a.querySelectorAll(".sr-node.sr-on").length === 3 && /Routes received at: E1, E2, E3/.test(txt(q(a, ".rt-status"))), "border routers injected");
+  check(/NLRI label 16100/.test(txt(q(a, ".rt-log"))) && /Prefix-SID label index 100/.test(txt(q(a, ".rt-log"))) && /originator SRGB 16000\+8000/.test(txt(q(a, ".rt-log"))), "log: Prefix-SID attribute with index, NLRI label, Originator SRGB");
+  check(/BGP: none/.test(txt(q(a, '.sr-card[data-r="C2"]'))) && !/E1/.test(txt(q(a, '.sr-card[data-r="C2"]')).split("IGP + SR")[0].replace(/Router C2.*?BGP: none[^.]*\./, "")) , "the core router C2 has learned nothing");
+  var row = q(a, '.sr-panel tr[data-src="I1"]');
+  check(row && /✓ leaves the AS at/.test(txt(row)), "I1 reaches the egress with SR forwarding: " + (row && txt(row)));
+  click(row);
+  var ptxt = txt(q(a, ".sr-panel"));
+  check(/pushes the Node-SID of E2 and the BGP label/.test(ptxt) && /label stack on the link/.test(ptxt) && /pops the BGP label/.test(ptxt) && /swaps/.test(ptxt) && a.querySelectorAll(".sr-link.sr-path").length >= 2 && a.querySelectorAll(".sr-node.sr-end").length === 1, "label stacks hop by hop: " + ptxt.slice(0, 160));
+  // plain IP: blackhole
+  var sel = a.querySelectorAll("select"); var fw = sel[1];
+  fw.value = "ip"; fw.dispatchEvent(new Event("change"));
+  check(/blackhole at C1/.test(txt(q(a, '.sr-panel tr[data-src="I1"]'))), "plain IP: the core drops the packets: " + txt(q(a, '.sr-panel tr[data-src="I1"]')));
+  fw.value = "sr"; fw.dispatchEvent(new Event("change"));
+  check(/✓/.test(txt(q(a, '.sr-panel tr[data-src="I1"]'))), "back to SR");
+  // link cost / failure
+  click(q(a, '.sr-link[data-e="C1-C2"]'));
+  check(q(a, ".rt-linkedit.rt-open") && /Link C1–C2/.test(txt(q(a, ".rt-linkedit"))), "link panel");
+  click(q(a, ".rt-lfail"));
+  check(q(a, '.sr-link[data-e="C1-C2"]').classList.contains("sr-dead") && /fails/.test(txt(q(a, ".rt-log"))), "link failed");
+  click(q(a, ".rt-lrestore"));
+  check(!q(a, '.sr-link[data-e="C1-C2"]').classList.contains("sr-dead"), "link restored");
+  click(q(a, ".sr-sessg")); click(q(a, ".rt-lfail"));
+  check(a.querySelectorAll(".sr-sess.sr-down").length === 1, "session failed");
+  var cores = a.querySelectorAll(".sr-node");
+  click(q(a, '.sr-node[data-r="C1"]'));
+  check(a.querySelectorAll(".sr-node.sr-on").length === 3, "clicking a core router does nothing");
+  // conflicting index, no Originator SRGB
+  var b = document.getElementById("b");
+  click(q(b, '.sr-node[data-r="Z"]'));
+  check(/conflicting/.test(txt(q(b, ".rt-log"))) && /NLRI label 30002/.test(txt(q(b, ".rt-log"))) && !/originator SRGB/.test(txt(q(b, ".rt-log"))), "conflicting label index: dynamic label, no Originator SRGB: " + txt(q(b, ".rt-log")).slice(0, 200));
+  var rb = q(b, '.sr-panel tr[data-src="X"]');
+  click(rb);
+  check(/✓/.test(txt(rb)) && /30002/.test(txt(q(b, ".sr-panel"))), "X reaches Z through the BGP-free Y with the dynamic label");
+  // errors
+  var bad = document.createElement("div"); bad.className = "protocol-demo"; bad.setAttribute("data-protocol", "ibgp-sr"); bad.setAttribute("data-links", "X-Y:1, Y-Z:1"); bad.setAttribute("data-core", "Y"); bad.setAttribute("data-sessions", "X~Y"); bad.setAttribute("data-external", "Z: 100");
+  document.body.appendChild(bad); ProtoDemo.protocols["ibgp-sr"](bad);
+  check(/BGP-free/.test(q(bad, ".rt-err").textContent), "a session with a BGP-free router is rejected: " + q(bad, ".rt-err").textContent);
+  finish();
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+</script>
+</body></html>

@@ -1,0 +1,108 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>dv UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="dv" data-delay="0"></div>
+<div id="b" class="protocol-demo" data-protocol="dv" data-delay="60"></div>
+<div id="d" class="protocol-demo" data-protocol="dv" data-delay="0" data-links="A-B:1, B-C:1"></div>
+<pre id="result">RUNNING</pre>
+<script>
+// headless Chrome with virtual time does not deliver animation frames: drive them with timers
+window.requestAnimationFrame = function (cb) { return setTimeout(function () { cb(performance.now()); }, 16); };
+window.cancelAnimationFrame = function (id) { clearTimeout(id); };
+</script>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script>
+// Run in a headless browser (see tests/run_dv_ui.sh); the verdict is written to #result.
+var out = [], fails = 0;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function cell(root, router, dest) {   // [cost, via] of a table entry or null
+  var rows = root.querySelectorAll('.rt-card[data-r="' + router + '"] tr');
+  for (var i = 0; i < rows.length; i++) { var td = rows[i].querySelectorAll("td"); if (td.length === 3 && td[0].textContent === dest) return [td[1].textContent, td[2].textContent]; }
+  return null;
+}
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a"), b = document.getElementById("b");
+  check(a.querySelectorAll(".rt-node").length === 6 && a.querySelectorAll(".rt-link").length === 8, "6 routers and 8 links drawn");
+  check(a.querySelectorAll(".rt-card tr.rt-empty").length === 6, "all tables start empty");
+
+  // click router B: A, C and D learn B
+  click(q(a, '.rt-node[data-r="B"]'));
+  check(JSON.stringify(cell(a, "A", "B")) === '["2","B"]' && JSON.stringify(cell(a, "C", "B")) === '["1","B"]' && JSON.stringify(cell(a, "D", "B")) === '["3","B"]', "A, C, D learn B after a click on B");
+  check(a.querySelectorAll(".rt-log .rt-entry").length === 4, "log: 1 send + 3 receives, got " + a.querySelectorAll(".rt-log .rt-entry").length);
+  check(!q(a, '.rt-node[data-r="B"]').classList.contains("rt-news") && q(a, '.rt-node[data-r="A"]').classList.contains("rt-news"), "B has sent (no dot), A has news");
+
+  // click a link: the editor opens; change the cost
+  var l0 = q(a, '.rt-link[data-l="0"]');   // A-B
+  check(!q(a, ".rt-linkedit").classList.contains("rt-open"), "editor closed at first");
+  click(q(l0, ".rt-hit"));
+  check(q(a, ".rt-linkedit").classList.contains("rt-open") && l0.classList.contains("rt-sel") && q(a, ".rt-lcost").value === "2", "click on a link selects it, editor shows cost 2");
+  q(a, ".rt-lcost").value = "7"; click(q(a, ".rt-lset"));
+  check(q(l0, ".rt-cost").textContent === "7", "link label shows 7");
+  check(JSON.stringify(cell(a, "A", "B")) === '["7","B"]', "A's route to B costs 7 now: " + JSON.stringify(cell(a, "A", "B")));
+  q(a, ".rt-lcost").value = "99"; click(q(a, ".rt-lset"));
+  check(q(a, ".rt-lerr").textContent.length > 0 && q(l0, ".rt-cost").textContent === "7", "invalid cost rejected");
+
+  // fail the link
+  click(q(a, ".rt-lfail"));
+  check(l0.classList.contains("rt-down") && q(l0, ".rt-cost").textContent === "∞", "failed link drawn dashed with ∞");
+  check(JSON.stringify(cell(a, "A", "B")) === '["∞","B"]', "A's route to B is ∞: " + JSON.stringify(cell(a, "A", "B")));
+  check(q(a, ".rt-lfail").disabled && q(a, ".rt-lset").textContent.indexOf("Restore") === 0, "editor offers to restore");
+  // restore
+  q(a, ".rt-lcost").value = "3"; click(q(a, ".rt-lset"));
+  check(!l0.classList.contains("rt-down") && q(l0, ".rt-cost").textContent === "3" && JSON.stringify(cell(a, "A", "B")) === '["3","B"]', "restored with cost 3, A reaches B again");
+  // click the same link again closes the editor
+  click(q(l0, ".rt-vis")); check(!q(a, ".rt-linkedit").classList.contains("rt-open"), "second click closes the editor");
+  // vectors do not cross a failed link
+  click(q(a, ".rt-link[data-l=\"0\"] .rt-hit")); click(q(a, ".rt-lfail"));
+  var before = a.querySelectorAll(".rt-log .rt-entry").length;
+  click(q(a, '.rt-node[data-r="A"]'));
+  var added = Array.prototype.slice.call(a.querySelectorAll(".rt-log .rt-entry"), before).map(function (e) { return e.textContent; }).join(" | ");
+  check(/sends its vector/.test(added) && /to C\./.test(added) && !/receives the vector of A.*\bB receives/.test(added), "A sends only to C now: " + added.slice(0, 120));
+  check(/C receives the vector of A/.test(added) && added.indexOf("B receives the vector of A") < 0, "B does not receive it");
+  // connectivity check: A-B failed above, A has sent to C only; most pairs have no route yet
+  var bc = a.querySelectorAll(".rt-buttons button")[2];
+  check(/Check connectivity/.test(bc.textContent) && q(a, ".rt-conn").style.display === "none", "connectivity panel hidden at first");
+  click(bc);
+  check(q(a, ".rt-conn").style.display !== "none" && a.querySelectorAll(".rt-cm td[data-s]").length === 30, "matrix of 30 ordered pairs");
+  check(a.querySelectorAll(".rt-cm td.rt-c-noroute").length >= 20, "tables almost empty: mostly no route at the source (" + a.querySelectorAll(".rt-cm td.rt-c-noroute").length + ")");
+  click(q(a, '.rt-cm td[data-s="A"][data-d="C"]'));
+  check(/delivered|no route/.test(q(a, ".rt-conn-path").textContent), "clicking a cell explains the pair: " + q(a, ".rt-conn-path").textContent);
+  click(bc); check(q(a, ".rt-conn").style.display === "none" && !a.querySelector(".rt-path"), "hidden again, path highlight removed");
+  // reset
+  click(a.querySelectorAll(".rt-buttons button")[3]);
+  check(a.querySelectorAll(".rt-card tr.rt-empty").length === 6 && a.querySelectorAll(".rt-down").length === 0 && q(a, ".rt-link .rt-cost").textContent === "2", "reset: empty tables, links back");
+  // run until nothing changes
+  click(a.querySelectorAll(".rt-buttons button")[1]);
+  check(/All routing tables hold the shortest paths/.test(q(a, ".rt-status").textContent), "run until stable: all tables correct");
+
+  // blackhole, then transient loop on a chain, drawn on the network
+  var d = document.getElementById("d"), db = d.querySelectorAll(".rt-buttons button");
+  click(db[1]);   // run until nothing changes
+  click(db[2]);
+  check(d.querySelectorAll(".rt-cm td.rt-c-ok").length === 6, "chain converged: 6 of 6 delivered");
+  click(q(d, '.rt-link[data-l="1"] .rt-hit')); click(q(d, ".rt-lfail"));   // B-C fails
+  check(q(d, '.rt-cm td[data-s="A"][data-d="C"]').classList.contains("rt-c-blackhole") && q(d, '.rt-cm td[data-s="B"][data-d="C"]').classList.contains("rt-c-noroute"), "after the failure: A to C is a blackhole (lost at B), B to C has no route");
+  click(q(d, '.rt-cm td[data-s="A"][data-d="C"]'));
+  check(d.querySelector(".rt-node.rt-drop") && d.querySelector(".rt-node.rt-drop").getAttribute("data-r") === "B" && /blackhole/.test(q(d, ".rt-conn-path").textContent), "the blackhole is marked at B");
+  click(q(d, '.rt-node[data-r="A"]'));   // A advertises C (cost 2) to B, which has lost its route: B follows
+  check(q(d, '.rt-cm td[data-s="A"][data-d="C"]').classList.contains("rt-c-loop"), "then the packets loop between A and B");
+  check(q(d, '.rt-link[data-e="A-B"]').classList.contains("rt-loopl") && /loop/.test(q(d, ".rt-conn-path").textContent), "the loop is drawn in the network and described");
+  // a vector in transit is lost when its link fails (second demo, 60 ms per hop)
+  click(q(b, '.rt-node[data-r="A"]'));
+  click(q(b, '.rt-link[data-l="0"] .rt-hit')); click(q(b, ".rt-lfail"));   // A-B fails at once
+  setTimeout(function () {
+    var logb = q(b, ".rt-log").textContent;
+    check(/is lost: the link A–B failed while it was in transit/.test(logb) || /lost/.test(logb), "vector A->B lost in transit; log=" + logb.replace(/\s+/g, " ").slice(0, 300) + " chips=" + b.querySelectorAll(".rt-chip").length);
+    check(/C receives the vector of A/.test(logb), "the vector to C still arrives");
+    check(cell(b, "B", "A") === null, "B never learned A");
+    finish();
+  }, 400);
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+var done = false;
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+</script>
+</body></html>

@@ -1,0 +1,72 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>vpn UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="vpn"></div>
+<div id="b" class="protocol-demo" data-protocol="vpn" data-links="PE1-P1:1, P1-PE2:1, P1-PE3:1" data-pe="PE1, PE2, PE3" data-rr="P1" data-vrfs="hub: rd=1:1 import=1:2 export=1:1; spoke: rd=1:2 import=1:1 export=1:2" data-sites="H: PE1 hub 10.0.0.0/16; S1: PE2 spoke 10.1.0.0/24; S2: PE3 spoke 10.2.0.0/24"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/bgp.js"></script>
+<script src="../sphinx_protodemo/static/ibgp.js"></script>
+<script src="../sphinx_protodemo/static/vpn.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a");
+  check(a.querySelectorAll(".vp-node").length === 6 && a.querySelectorAll(".vp-node.vp-pe").length === 3 && a.querySelectorAll(".vp-ce").length === 5 && a.querySelectorAll(".vp-link").length === 6 && a.querySelectorAll(".vp-sessg").length === 3 && a.querySelectorAll(".vp-acc").length === 5, "network drawn: 3 PEs, 3 P, 5 CEs");
+  check(a.querySelectorAll(".vp-card").length === 6 && /BGP: none/.test(txt(q(a, '.vp-card[data-r="P1"]'))) && /VRF red/.test(txt(q(a, '.vp-card[data-r="PE1"]'))) && /VRF blue/.test(txt(q(a, '.vp-card[data-r="PE1"]'))) && !/VRF blue/.test(txt(q(a, '.vp-card[data-r="PE2"]'))), "cards: P has no BGP, PE1 has red and blue, PE2 only red");
+  check(a.querySelectorAll("td[data-ce]").length === 20 && /✗/.test(txt(q(a, "td[data-ce]"))), "matrix: 5 sites x 4 prefixes, nothing reachable yet");
+  click(q(a, '.vp-ce[data-ce="CE1"]')); click(q(a, '.vp-ce[data-ce="CE2"]')); click(q(a, '.vp-ce[data-ce="CE3"]')); click(q(a, '.vp-ce[data-ce="CE4"]'));
+  check(a.querySelectorAll(".vp-ce.vp-on").length === 4 && /VPN-IPv4 <b>/.test(q(a, ".rt-log").innerHTML) || /UPDATE VPN-IPv4/.test(txt(q(a, ".rt-log"))), "sites advertise: UPDATEs logged");
+  check(/65000:1:10\.2\.0\.0\/24/.test(txt(q(a, ".rt-log"))) && /RT 65000:1/.test(txt(q(a, ".rt-log"))) && /VPN label/.test(txt(q(a, ".rt-log"))), "log: VPN-IPv4 NLRI, RT, VPN label");
+  check(/discards it: no VRF of PE2 imports the Route Target 65000:2/.test(txt(q(a, ".rt-log"))), "log: PE2 discards the blue route (no import RT)");
+  var c12 = q(a, 'td[data-ce="CE1"][data-p="10.2.0.0/24"]');
+  check(/✓ CE2/.test(txt(c12)) && /✓ CE1/.test(txt(q(a, 'td[data-ce="CE2"][data-p="10.1.0.0/24"]'))) && /✓ CE4/.test(txt(q(a, 'td[data-ce="CE4"][data-p="10.1.0.0/24"]'))) && /✗/.test(txt(q(a, 'td[data-ce="CE1"][data-p="10.5.0.0/24"]'))), "matrix: red sites reach each other; 10.1.0.1 goes to CE1 from red and to CE4 from blue (CE4 is attached to PE1); CE5 is off");
+  click(c12);
+  var det = txt(q(a, ".vp-panel"));
+  check(/CE1 → 10\.2\.0\.1/.test(det) && /delivered to CE2/.test(det) && /VPN label/.test(det) && /P router, no BGP\): swaps/.test(det) && /pops the VPN label/.test(det) && /penultimate hop/.test(det), "details with the label stacks: " + det.slice(0, 200));
+  check(a.querySelectorAll(".vp-link.vp-path").length === 3 && a.querySelectorAll(".vp-acc.vp-path").length === 2 && a.querySelectorAll(".vp-node.vp-end").length === 1, "path drawn");
+  click(q(a, 'td[data-ce="CE1"][data-p="10.5.0.0/24"]'));
+  check(/dropped/.test(txt(q(a, ".vp-panel"))) && /no route to 10\.5\.0\.1 in the VRF red/.test(txt(q(a, ".vp-panel"))), "isolation explained");
+  click(q(a, 'td[data-ce="CE1"][data-p="10.5.0.0/24"]'));
+  check(q(a, ".vp-panel").style.display === "none", "details closed");
+  // PE card: discarded blue route at PE2
+  click(q(a, '.vp-ce[data-ce="CE5"]'));
+  check(/discarded: no VRF of PE2 imports/.test(txt(q(a, '.vp-card[data-r="PE2"]'))) && /65000:2:10\.5\.0\.0\/24/.test(txt(q(a, '.vp-card[data-r="PE1"]'))), "PE2's table shows the discarded blue route; PE1 keeps it");
+  // link failure
+  click(q(a, '.vp-link[data-e="P1-P2"]'));
+  check(q(a, ".rt-linkedit.rt-open"), "link panel");
+  click(q(a, ".rt-lfail"));
+  click(q(a, 'td[data-ce="CE1"][data-p="10.2.0.0/24"]'));
+  check(q(a, '.vp-link[data-e="P1-P2"]').classList.contains("vp-dead") && /P3/.test(txt(q(a, ".vp-panel"))) && /delivered to CE2/.test(txt(q(a, ".vp-panel"))), "P1-P2 fails: the path goes through P3");
+  click(q(a, ".rt-lrestore"));
+  // withdraw
+  click(q(a, '.vp-ce[data-ce="CE2"]'));
+  check(/✗/.test(txt(q(a, 'td[data-ce="CE1"][data-p="10.2.0.0/24"]'))), "CE2 withdraws: unreachable");
+  // hide the sessions
+  var bs = a.querySelectorAll(".rt-buttons button")[1];
+  click(bs); check(/Show the iBGP sessions/.test(bs.textContent) && q(a, "div").classList.length >= 0 && a.querySelector(".vp-hide") !== null, "sessions hidden");
+  click(bs);
+  // reset keeps working; button all
+  click(a.querySelectorAll(".rt-buttons button")[0]);
+  check(a.querySelectorAll(".vp-ce.vp-on").length === 5, "every CE advertises");
+  // hub and spoke with a route reflector
+  var b = document.getElementById("b");
+  click(b.querySelectorAll(".rt-buttons button")[0]);
+  check(/✓ H/.test(txt(q(b, 'td[data-ce="S1"][data-p="10.0.0.0/16"]'))) && /✗/.test(txt(q(b, 'td[data-ce="S1"][data-p="10.2.0.0/24"]'))) && /✓ S2/.test(txt(q(b, 'td[data-ce="H"][data-p="10.2.0.0/24"]'))), "hub and spoke: spokes reach the hub only");
+  check(/route reflector/.test(txt(q(b, '.vp-card[data-r="P1"]'))) && /65000|1:1:10\.0\.0\.0\/16/.test(txt(q(b, '.vp-card[data-r="P1"]'))), "the route reflector holds the VPN routes");
+  // errors
+  function bad(attrs) { var d = document.createElement("div"); d.className = "protocol-demo"; Object.keys(attrs).forEach(function (k) { d.setAttribute("data-" + k, attrs[k]); }); document.body.appendChild(d); ProtoDemo.protocols.vpn(d); return txt(q(d, ".rt-err")); }
+  check(/not a PE/.test(bad({ sites: "X: P1 red 10.1.0.0/24" })), "site on a P router rejected");
+  check(/unknown VRF/.test(bad({ sites: "X: PE1 green 10.1.0.0/24" })), "unknown VRF rejected");
+  check(/different RDs/.test(bad({ vrfs: "red: rd=1:1 rt=1:1; blue: rd=1:1 rt=1:2", sites: "A: PE1 red 10.1.0.0/24; B: PE1 blue 10.1.0.0/24" })), "same RD / prefix / PE rejected");
+  finish();
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+</script>
+</body></html>

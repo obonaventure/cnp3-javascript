@@ -1,0 +1,76 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ls UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="ls" data-delay="0" data-links="A-B:1, B-C:2, C-D:3, A-C:1" data-lifetime="30"></div>
+<div id="b" class="protocol-demo" data-protocol="ls" data-delay="60" data-links="A-B:1, B-C:1"></div>
+<div id="c" class="protocol-demo" data-protocol="ls" data-delay="0" data-ecmp="1" data-links="A-B:1, A-C:1, A-D:2, B-E:2, C-E:2, D-E:1, E-F:1"></div>
+<pre id="result">RUNNING</pre>
+<script>
+window.requestAnimationFrame = function (cb) { return setTimeout(function () { cb(performance.now()); }, 16); };
+window.cancelAnimationFrame = function (id) { clearTimeout(id); };
+</script>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function row(root, router, origin) {
+  var rows = root.querySelectorAll('.rt-card[data-r="' + router + '"] tr');
+  for (var i = 0; i < rows.length; i++) { var td = rows[i].querySelectorAll("td"); if (td.length === 4 && td[0].textContent === origin) return [td[1].textContent, td[2].textContent, td[3].textContent].join("|"); }
+  return null;
+}
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a"), b = document.getElementById("b");
+  check(a.querySelectorAll(".rt-node").length === 4 && a.querySelectorAll(".rt-card tr.rt-empty").length === 8, "4 routers with empty databases and routing tables");
+  check(!q(a, ".rt-link").getAttribute("data-l"), "links are not editable in the flooding demo");
+  click(q(a, '.rt-link .rt-hit')); check(!q(a, ".rt-linkedit"), "no link editor");
+  click(q(a, '.rt-node[data-r="A"]'));
+  check(row(a, "A", "A") === "1|30|B:1 C:1", "A stores its own LSP: " + row(a, "A", "A"));
+  check(row(a, "B", "A") === "1|29|B:1 C:1" && row(a, "D", "A") === "1|27|B:1 C:1", "B and D have A's LSP: " + row(a, "B", "A") + " / " + row(a, "D", "A"));
+  check(/Every database holds the latest LSP/.test(q(a, ".rt-status").textContent), "status: complete");
+  check(/duplicate/.test(q(a, ".rt-log").textContent), "a duplicate is logged (cycle A-B-C)");
+  click(q(a, '.rt-node[data-r="A"]'));
+  check(row(a, "D", "A").split("|")[0] === "2", "a second click gives seq 2 everywhere");
+  check(q(a, '.rt-card[data-r="A"] .rt-h2') && q(a, '.rt-card[data-r="A"]').querySelectorAll("table").length === 2, "each card has a database and a routing table");
+  check(/Two-way check/.test(q(a, ".rt-log").textContent) && /is not in the database/.test(q(a, ".rt-log").textContent), "the log mentions the two-way check and an ignored link");
+  click(a.querySelectorAll(".rt-buttons button")[0]);
+  var rt = q(a, '.rt-card[data-r="A"]').querySelectorAll("table")[1].textContent.replace(/\s+/g, " ");
+  check(/B1B/.test(rt) && /C1C/.test(rt) && /D4C/.test(rt), "A's routing table after all LSPs: " + rt);
+  check(/All routing tables hold the shortest paths/.test(q(a, ".rt-status").textContent) && /Dijkstra/.test(q(a, ".rt-log").textContent), "status and log mention the routing tables");
+  check(row(a, "C", "D").split("|")[0] === "1" && row(a, "A", "D") !== null && a.querySelectorAll(".rt-card tr.rt-empty").length === 0, "every router originated: databases full");
+  // ageing, lifetime 30
+  q(a, ".rt-buttons input").value = "20"; click(a.querySelectorAll(".rt-buttons button")[1]);
+  check(/Time: 20 s/.test(q(a, ".rt-status").textContent), "time advances");
+  click(a.querySelectorAll(".rt-buttons button")[1]);
+  check(a.querySelectorAll(".rt-card tr.rt-empty").length === 8 && /Removed/.test(q(a, ".rt-log").textContent), "after 40 s everything is removed (lifetime 30)");
+  var bc = a.querySelectorAll(".rt-buttons button")[2];
+  click(bc);
+  check(a.querySelectorAll(".rt-cm td[data-s]").length === 12 && a.querySelectorAll(".rt-cm td.rt-c-noroute").length === 12, "connectivity: 12 pairs, no route anywhere after expiry");
+  click(a.querySelectorAll(".rt-buttons button")[3]);
+  check(a.querySelectorAll(".rt-log .rt-entry").length === 0 && /Time: 0 s/.test(q(a, ".rt-status").textContent), "reset");
+
+  // the ECMP option of the Dijkstra computation: all equal-cost next hops in the tables
+  var c = document.getElementById("c");
+  check(c.querySelector("select").value === "1" && /ECMP/.test(c.textContent), "ecmp option read from data-ecmp");
+  click(c.querySelectorAll(".rt-buttons button")[0]);
+  var rtc = c.querySelector('.rt-card[data-r="A"]').querySelectorAll("table")[1].textContent.replace(/\s+/g, " ");
+  check(/E3B, C, D/.test(rtc) && /F4B, C, D/.test(rtc), "A's table lists the three equal-cost next hops: " + rtc);
+  check(/via B, C, D/.test(c.querySelector(".rt-log").textContent), "the log shows the next hops");
+  click(c.querySelectorAll(".rt-buttons button")[2]);
+  check(c.querySelectorAll(".rt-cm td.rt-c-ok").length === 30 && c.querySelectorAll(".rt-cm td[data-s]").length === 30, "connectivity: all 30 pairs delivered");
+  click(c.querySelector('.rt-cm td[data-s="A"][data-d="F"]'));
+  check(c.querySelectorAll(".rt-link.rt-path").length === 3 && /delivered/.test(c.querySelector(".rt-conn-path").textContent), "the selected path is drawn (3 links)");
+  click(q(b, '.rt-node[data-r="A"]'));
+  check(b.querySelectorAll(".rt-chip").length === 1, "one LSP in flight");
+  setTimeout(function () {
+    check(row(b, "C", "A") === "1|58|B:1", "after the delay C has A's LSP, lifetime 58: " + row(b, "C", "A"));
+    check(/not back to A/.test(q(b, ".rt-log").textContent) || /only neighbour/.test(q(b, ".rt-log").textContent), "log explains the flooding rule");
+    finish();
+  }, 500);
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+</script>
+</body></html>

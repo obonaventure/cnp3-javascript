@@ -1,0 +1,53 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ecmp UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="ecmp" data-flows="60"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function change(el, v) { el.value = v; el.dispatchEvent(new Event("change", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+function via(root, r, d) {
+  var rows = root.querySelectorAll('.rt-card[data-r="' + r + '"] tr');
+  for (var i = 0; i < rows.length; i++) { var td = rows[i].querySelectorAll("td"); if (td.length === 3 && td[0].textContent === d) return td[1].textContent + "/" + td[2].textContent; }
+  return null;
+}
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a"), sel = a.querySelectorAll("select"), btn = a.querySelectorAll(".rt-buttons button");
+  check(a.querySelectorAll(".rt-node").length === 6 && a.querySelectorAll(".rt-card").length === 6, "6 routers, 6 routing tables");
+  check(via(a, "A", "E") === "3/B, C, D" && via(a, "A", "F") === "4/B, C, D", "A has three next hops to E and F: " + via(a, "A", "E"));
+  check(/Routes with several equal-cost next hops/.test(q(a, ".rt-status").textContent) && /All routing tables hold the shortest paths/.test(q(a, ".rt-status").textContent), "status");
+  check(sel[0].value === "A" && sel[1].value === "F" && a.querySelectorAll(".rt-link.rt-path").length === 7, "A to F selected: the 7 links of the three paths are highlighted, got " + a.querySelectorAll(".rt-link.rt-path").length);
+  check(a.querySelectorAll(".rt-card h4").length === 6 && !/Database/.test(a.textContent), "databases are not shown");
+  check(/3 paths/.test(q(a, ".rt-svg").parentNode.parentNode.textContent) || /3 paths/.test(a.textContent), "3 paths announced");
+  click(btn[0]);
+  var rows = a.querySelectorAll(".rt-ldiv, table.rt-t");
+  var txt = a.textContent;
+  check(/60 flows/.test(q(a, ".rt-log").textContent) && /%\)/.test(txt), "60 flows sent, percentages shown");
+  // pick routers by clicking
+  click(q(a, '.rt-node[data-r="B"]')); click(q(a, '.rt-node[data-r="D"]'));
+  check(sel[0].value === "B" && sel[1].value === "D", "click two routers: source B, destination D: " + sel[0].value + sel[1].value);
+  change(sel[0], "A"); change(sel[1], "E");
+  // fail link A-B (index 0): two next hops left
+  click(q(a, '.rt-link[data-l="0"] .rt-hit'));
+  check(q(a, ".rt-linkedit").classList.contains("rt-open"), "link editor opens");
+  click(q(a, ".rt-lfail"));
+  check(q(a, '.rt-link[data-l="0"]').classList.contains("rt-down") && via(a, "A", "E") === "3/C, D", "A-B failed: A has C and D: " + via(a, "A", "E"));
+  check(/fails/.test(q(a, ".rt-log").textContent) && /originate new LSPs/.test(q(a, ".rt-log").textContent), "log mentions the new LSPs");
+  check(a.querySelectorAll(".rt-link.rt-path").length === 4, "paths A-C-E and A-D-E: 4 links, got " + a.querySelectorAll(".rt-link.rt-path").length);
+  q(a, ".rt-lcost").value = "1"; click(q(a, ".rt-lset"));
+  check(via(a, "A", "E") === "3/B, C, D", "restored: three next hops again");
+  q(a, ".rt-lcost").value = "9"; click(q(a, ".rt-lset"));
+  check(via(a, "A", "E") === "3/C, D" && /3 via B, C, D → 3 via C, D/.test(q(a, ".rt-log").textContent), "cost 9: B dropped, change logged with the next hops");
+  click(btn[1]);
+  check(a.querySelectorAll(".rt-link.rt-down").length === 0 && via(a, "A", "E") === "3/B, C, D" && a.querySelectorAll(".rt-log .rt-entry").length === 1, "reset");
+  finish();
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+</script>
+</body></html>

@@ -1,0 +1,58 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>frr UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="frr"></div>
+<div id="b" class="protocol-demo" data-protocol="frr" data-links="S-E:1, S-X:1, S-Y:1, E-D:1, X-D:1, Y-D:2" data-positions="S:70,180; E:300,60; X:300,180; Y:300,300; D:600,180"></div>
+<div id="c" class="protocol-demo" data-protocol="frr" data-links="A-B:1, B-C:1, C-D:1, A-D:1/5" data-positions="A:100,60; B:500,60; C:500,300; D:100,300"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/frr.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a");
+  check(a.querySelectorAll(".fr-node").length === 6 && a.querySelectorAll(".fr-link").length === 8 && a.querySelectorAll(".fr-link.fr-full,.fr-link.fr-partial,.fr-link.fr-none").length >= 6, "default network drawn, links coloured by protection");
+  check(q(a, ".fr-panel").style.display === "none" && a.querySelectorAll("tr[data-link]").length >= 6, "coverage table, panel closed");
+  click(q(a, '.fr-link[data-e="B-D"]'));
+  check(q(a, ".fr-panel").style.display !== "none" && /protects the link B–D/.test(txt(q(a, ".fr-panel"))) && /protects the link D–B/.test(txt(q(a, ".fr-panel"))), "link panel with both directions");
+  check(a.querySelectorAll(".fr-panel tr[data-d]").length >= 2, "destinations listed");
+  var r0 = q(a, '.fr-panel tr[data-s="B"][data-e="D"][data-d="E"]');
+  check(r0 && /ECMP/.test(txt(r0)), "B->E through D is an ECMP destination: " + (r0 && txt(r0)));
+  click(r0);
+  check(/loop-free/.test(txt(q(a, ".fr-panel"))) && q(a, ".fr-panel tr.fr-chosen") && a.querySelectorAll(".fr-link.fr-prim").length >= 1 && a.querySelectorAll(".fr-node.fr-s").length === 1 && a.querySelectorAll(".fr-node.fr-e").length === 1, "details and drawing of the paths");
+  click(q(a, '.fr-panel tr[data-s="B"][data-e="D"][data-d="E"]'));
+  check(!q(a, ".fr-panel tr.fr-chosen") && a.querySelectorAll(".fr-link.fr-prim").length === 0, "deselected");
+  click(q(a, '.fr-link[data-e="B-D"]'));
+  check(q(a, ".fr-panel").style.display === "none", "closed");
+  click(q(a, 'tr[data-link="A-B"]'));
+  check(q(a, ".fr-panel").style.display !== "none" && /link A–B/.test(txt(q(a, ".fr-panel"))), "a row of the coverage table opens the link");
+  var b = document.getElementById("b");
+  click(q(b, '.fr-link[data-e="E-S"]'));
+  var rd = q(b, '.fr-panel tr[data-s="S"][data-e="E"][data-d="D"]');
+  check(rd && /X/.test(txt(rd)) && /ECMP/.test(txt(rd)), "S->D: X is the ECMP alternate: " + (rd && txt(rd)));
+  click(rd);
+  var cand = Array.prototype.map.call(b.querySelectorAll(".fr-panel table")[1].querySelectorAll("tr"), txt).join("|");
+  check(/X ← alternate/.test(cand) && /Y/.test(cand) && /2 < 3/.test(cand), "candidates X (chosen) and Y with the inequalities: " + cand);
+  b.querySelector("select").value = "cost"; b.querySelector("select").dispatchEvent(new Event("change"));
+  check(b.querySelectorAll(".fr-link").length === 6, "preference changed: still drawn");
+  var c = document.getElementById("c");
+  var al = q(c, '.fr-link[data-e="A-D"]'), sl = q(c, '.fr-link[data-e="A-B"]');
+  check(c.querySelectorAll(".fr-link").length === 4 && al.querySelectorAll(".rt-vis").length === 2 && al.querySelectorAll(".fr-ah").length === 2 && /1/.test(txt(al)) && /5/.test(txt(al)) && sl.querySelectorAll(".rt-vis").length === 1 && sl.querySelectorAll(".fr-ah").length === 0, "asymmetric link: two arrows each with its cost; symmetric link: one line: " + txt(al));
+  var costs = Array.prototype.map.call(al.querySelectorAll(".rt-cost"), function (x) { return x.textContent; }).sort().join();
+  check(costs === "1,5", "the two costs 1 and 5");
+  click(q(c, '.fr-link[data-e="A-B"]'));
+  var ra = q(c, '.fr-panel tr[data-s="A"][data-e="B"][data-d="B"]');
+  check(ra && /D/.test(txt(ra)) && !/none/.test(txt(ra)), "asymmetric ring: D protects A-B: " + (ra && txt(ra)));
+  var bad = document.createElement("div"); bad.className = "protocol-demo"; bad.setAttribute("data-protocol", "frr"); bad.setAttribute("data-links", "A-B:x"); document.body.appendChild(bad); ProtoDemo.protocols.frr(bad);
+  check(/Links/.test(q(bad, ".rt-err").textContent), "invalid links reported");
+  finish();
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+});
+</script>
+</body></html>

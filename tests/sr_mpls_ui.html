@@ -1,0 +1,64 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>sr-mpls UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="sr-mpls"></div>
+<div id="b" class="protocol-demo" data-protocol="sr-mpls" data-src="A" data-segments="E F" data-srgb="E=17000+1000, C=20000+1000" data-php="no"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/frr.js"></script>
+<script src="../sphinx_protodemo/static/sr_mpls.js"></script>
+<script>
+var out = [], fails = 0;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function $(id) { return document.getElementById(id); }
+function q(r, s) { return r.querySelector(s); }
+function qa(r, s) { return r.querySelectorAll(s); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function seg(r, name) { return q(r, 'button[data-seg="' + name + '"]'); }
+function setSegs(r, v) { var i = q(r, ".sm-segs-in"); i.value = v; i.dispatchEvent(new Event("change", { bubbles: true })); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = $("a");
+  check(qa(a, ".fr-node").length === 6 && qa(a, ".fr-link").length === 7 && qa(a, ".sm-seg").length >= 6 && q(a, ".sm-segs-in").value === "F", "6 routers, 7 links, palette, default segment list F");
+  check(qa(a, "details.sm-box[open]").length === 3 && /3 paths \(ECMP\)/.test(txt(q(a, ".sm-sum"))) && /all delivered/.test(txt(q(a, ".sm-sum"))), "A → F: 3 ECMP paths, all delivered");
+  check(qa(a, ".fr-link.sm-used").length === 7 && qa(a, ".fr-node.sm-src").length === 1 && qa(a, ".fr-node.sm-dst").length === 1 && qa(a, ".sm-chip").length >= 6, "the links used by the 3 paths are drawn (all 7), with label chips");
+  check(/ABCF|A → B → C → F/.test(txt(a)) && /50 % of the flows/.test(txt(a)) && /25 % of the flows/.test(txt(a)), "paths with their share of the flows");
+  check(/penultimate hop popping/.test(txt(a)) && /swap 16006 → 16006/.test(txt(a)) && /push 1 label \[16006\]/.test(txt(a)), "operations: push, swap, PHP");
+  // build a list by clicking: clear, C, C>F
+  click(q(a, "button.sm-seg") && Array.prototype.filter.call(qa(a, "button"), function (b) { return b.textContent === "Clear"; })[0]);
+  check(q(a, ".sm-segs-in").value === "" && /plain IP/.test(txt(a)), "clear: empty list, plain IP");
+  click(seg(a, "C"));
+  check(q(a, ".sm-segs-in").value === "C" && !!seg(a, "C>B") && !!seg(a, "C>F") && !seg(a, "A>B"), "after C the palette offers the adjacencies of C");
+  click(seg(a, "C>F"));
+  check(q(a, ".sm-segs-in").value === "C C>F" && /1 path/.test(txt(q(a, ".sm-sum"))) && /16003 \| 24001/.test(txt(q(a, ".sm-sum"))) && /A → B → C → F/.test(txt(q(a, "details.sm-box summary"))), "[C, C>F]: one path A-B-C-F, stack 16003 | 24001");
+  check(/Adjacency-SID of C towards F/.test(txt(a)) && qa(a, ".sm-hit").length >= 3, "the Adjacency-SID is popped at C; the labels used are highlighted in the tables");
+  // steering away from the shortest path
+  setSegs(a, "A>D D>E E>B B>C");
+  check(/steers the packet away from the shortest path/.test(txt(q(a, ".sm-sum"))) && /cost 4/.test(txt(a)), "steering: longer than the IGP path");
+  // mistake: adjacency SID of another router
+  setSegs(a, "B>E");
+  check(qa(a, ".fr-node.sm-drop").length === 1 && /dropped at A/.test(txt(a)) && /DROP/.test(txt(a)) && /must be processed by that router/.test(txt(a)), "a wrong Adjacency-SID is dropped at the ingress");
+  // errors in the text
+  setSegs(a, "Z");
+  check(/unknown router/.test(txt(q(a, ".rt-err:not(:empty)"))), "unknown router in the list");
+  setSegs(a, "D");
+  // ingress by clicking a router
+  click(q(a, '.fr-node[data-r="D"]'));
+  check(qa(a, ".fr-node.sm-src").length === 1 && q(a, ".fr-node.sm-src").getAttribute("data-r") === "D" && /Ingress D/.test(txt(q(a, ".sm-sum"))), "click on a router: it becomes the ingress");
+  var rem = Array.prototype.filter.call(qa(a, "button"), function (b) { return /Remove the last/.test(b.textContent); })[0]; click(rem);
+  check(q(a, ".sm-segs-in").value === "", "remove the last segment");
+  // tables
+  click(q(a, "details.sm-box:not([open]) summary"));
+  check(/Segment identifiers/.test(txt(a)) && /Label tables/.test(txt(a)) && /24000/.test(txt(a)), "identifier and label tables");
+  // b: SRGB, no PHP
+  var b = $("b");
+  check(q(b, ".sm-segs-in").value === "E F" && /16005 \| 17006/.test(txt(q(b, ".sm-sum"))) && /NEXT: pop 16006|NEXT: pop 17006/.test(txt(b)) && !/penultimate hop popping: F/.test(txt(b)), "different SRGBs, no PHP: stack 16005 | 17006, the endpoint pops (NEXT)");
+  // errors
+  function bad(attrs) { var d = document.createElement("div"); Object.keys(attrs).forEach(function (k) { d.setAttribute("data-" + k, attrs[k]); }); document.body.appendChild(d); ProtoDemo.protocols["sr-mpls"](d); return txt(q(d, ".rt-err")); }
+  check(/outside the SRGB/.test(bad({ sids: "A=9000" })) && /same index/.test(bad({ sids: "A=2, B=2" })) && /inside the SRGB/.test(bad({ adjbase: "16500" })), "configuration errors");
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); }
+$("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok");
+});
+</script>
+</body></html>

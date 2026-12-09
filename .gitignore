@@ -1,0 +1,8 @@
+claude.resume
+.claude/
+CLAUDE.md
+CLAUDE.md~
+docs/_build/
+__pycache__/
+*.pyc
+.DS_Store

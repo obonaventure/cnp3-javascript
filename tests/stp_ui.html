@@ -1,0 +1,90 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>stp UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="stp"></div>
+<div id="b" class="protocol-demo" data-protocol="stp" data-links="B1-B2:19/100, B2-B3, B1-B3, B1-B2" data-priorities="B3: 4096" data-forward-delay="6" data-max-age="10" data-hello="1"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/stp.js"></script>
+<script>
+var out = [], fails = 0;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function $(id) { return document.getElementById(id); }
+function q(r, s) { return r.querySelector(s); }
+function qa(r, s) { return r.querySelectorAll(s); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function btn(r, label) { return Array.prototype.filter.call(qa(r, "button"), function (b) { return b.textContent === label; })[0]; }
+function node(r, n) { return q(r, '.sp-node[data-b="' + n + '"]'); }
+function allFd(r) { var b = btn(r, "Forward delay expires (all ports)"); if (!b.disabled) click(b); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = $("a");
+  check(qa(a, ".sp-node").length === 5 && qa(a, ".sp-link").length === 6 && qa(a, ".sp-port").length === 12 && qa(a, ".sp-card").length === 5 && qa(a, ".sp-node.sp-root").length === 5, "5 bridges, 6 links, 12 ports; every bridge starts as the root");
+  check(!q(a, ".sp-clock") && !btn(a, "+1 s") && !btn(a, "Play") && /0 BPDUs in flight/.test(txt(q(a, ".rt-status"))), "no clock, no play button: nothing happens by itself");
+  check(btn(a, "Deliver next BPDU").disabled && btn(a, "Deliver all BPDUs").disabled && !btn(a, "Forward delay expires (all ports)").disabled, "nothing to deliver; ports are listening");
+  check(qa(a, ".sp-port.sp-clickable").length === 12 && /Ls/.test(txt(q(a, ".sp-port"))), "the 12 listening ports are clickable");
+  check(/^B1 bridge id\s+8000\.020000000001/.test(txt(q(a, '.sp-card[data-card="B1"] pre'))) && /port id\s+8001\s+state\s+listening/.test(txt(q(a, '.sp-card[data-card="B1"] pre'))) && /message age timer\s+0\.00/.test(txt(q(a, '.sp-card[data-card="B1"] pre'))) && /forward delay timer\s+15\.00/.test(txt(q(a, '.sp-card[data-card="B1"] pre'))), "brctl showstp: frozen forward delay timer");
+  // click on B1: its ports send BPDUs
+  click(node(a, "B1"));
+  check(qa(a, ".sp-msg").length === 2 && /Click on B1/.test(txt(q(a, ".rt-log"))) && /B1: the hello timer expires/.test(txt(q(a, ".rt-log"))) && /2 BPDUs in flight/.test(txt(q(a, ".rt-status"))), "click on B1: 2 BPDU bubbles");
+  click(q(a, ".sp-msg"));   // deliver one by clicking the bubble
+  check(/supersedes the information of the port \(the root is better\)/.test(txt(q(a, ".rt-log"))), "click on a bubble delivers it");
+  click(btn(a, "Deliver next BPDU"));
+  check(qa(a, ".sp-msg").length >= 0 && /root port eth0/.test(txt(q(a, ".rt-log"))), "deliver next BPDU");
+  click(btn(a, "Deliver all BPDUs"));
+  check(qa(a, ".sp-msg").length === 0 && qa(a, ".sp-node.sp-root").length === 1 && q(a, ".sp-node.sp-root").getAttribute("data-b") === "B1", "all delivered: the BPDU of B1 was relayed hop by hop (each bridge relays on its designated ports): B1 is the only root");
+  // the rest of the network: every bridge sends in turn, in a few rounds
+  ["B2", "B3", "B1", "B4", "B5"].forEach(function (n) { click(node(a, n)); click(btn(a, "Deliver all BPDUs")); });
+  for (var r = 0; r < 4; r++) { ["B1", "B2", "B3", "B4", "B5"].forEach(function (n) { click(node(a, n)); click(btn(a, "Deliver all BPDUs")); }); }
+  check(qa(a, ".sp-node.sp-root").length === 1 && q(a, ".sp-node.sp-root").getAttribute("data-b") === "B1", "only B1 is root");
+  // forward delay: a click on one port, then on all
+  var lp = q(a, '.sp-port.sp-clickable[data-port="B1/1"]');
+  check(lp && /Ls/.test(txt(lp)), "B1 eth0 is listening");
+  click(lp);
+  check(/B1 eth0: listening → learning/.test(txt(q(a, ".rt-log"))) && /Ln/.test(txt(q(a, '.sp-port[data-port="B1/1"]'))), "click on the port: listening → learning (only that port)");
+  allFd(a); allFd(a);
+  check(qa(a, ".sp-link.sp-active").length === 4 && qa(a, ".sp-link.sp-blocked").length === 2 && !btn(a, "Forward delay expires (all ports)") === false, "after two forward delays: 4 links in the tree, 2 blocked");
+  check(qa(a, ".sp-rootring").length === 4 && qa(a, ".sp-rarrow").length === 4 && qa(a, ".sp-badge.sp-R").length === 4 && qa(a, ".sp-badge.sp-A").length === 2 && qa(a, ".sp-badge.sp-D").length === 6, "root ports: 4 rings and arrows, badges R x4, A x2, D x6");
+  check(qa(a, '.sp-port[data-port^="B1/"][data-role="root"]').length === 0 && ["B2", "B3", "B4", "B5"].every(function (n) { return qa(a, '.sp-port[data-port^="' + n + '/"][data-role="root"]').length === 1; }), "the root bridge has no root port; each other bridge has one");
+  // TCN panel
+  var sel = q(a, "select[data-tcnsel]"); sel.value = "B2"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+  check(/B2: .*TCN goes out on the root port/.test(txt(q(a, ".sp-tcn-panel"))), "TCN panel: bridge B2 selected");
+  var q0 = qa(a, ".sp-msg").length;
+  click(q(a, "button[data-tcn]"));
+  check(qa(a, ".sp-msg.sp-tcn").length === 1 && qa(a, ".sp-msg").length === q0 + 1 && /TCN BPDU transmitted on the root port/.test(txt(q(a, ".rt-log"))), "Transmit a TCN: a red T bubble");
+  click(q(a, ".sp-msg.sp-tcn"));
+  check(/TCN BPDU received on a designated port: it is acknowledged at once/.test(txt(q(a, ".rt-log"))) && qa(a, ".sp-msg.sp-config").length === 1, "the TCN is delivered by clicking it: acknowledged by a Config BPDU with TCA");
+  click(btn(a, "Deliver all BPDUs"));
+  sel = q(a, "select[data-tcnsel]"); sel.value = "B1"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+  click(q(a, "button[data-tcn]"));
+  check(/root bridge: it has no root port/.test(txt(q(a, ".rt-log"))), "the root has no TCN to send");
+  click(q(a, "button[data-tctimer]"));
+  check(/topology change timer expires/.test(txt(q(a, ".rt-log"))), "the topology change timer of the root");
+  // max age
+  var mb = q(a, 'button[data-maxage="B2|1"]'); check(mb && !mb.disabled, "B2 eth0 has stored information: its Max age button is enabled");
+  click(mb);
+  check(/message age timer expired/.test(txt(q(a, ".rt-log"))), "max age expires");
+  // link failure
+  click(q(a, ".sp-link.sp-active"));
+  check(q(a, ".rt-linkedit.rt-open") && /Link B/.test(txt(q(a, ".rt-linkedit"))), "link panel");
+  click(q(a, ".rt-lfail"));
+  check(qa(a, ".sp-link.sp-dead").length === 1 && /The link .* fails/.test(txt(q(a, ".rt-log"))), "link failed");
+  // priority, path cost
+  var pi = q(a, 'input[data-prio="B5"]'); pi.value = "0"; pi.dispatchEvent(new Event("change", { bubbles: true }));
+  check(/brctl setbridgeprio B5 0/.test(txt(q(a, ".rt-log"))) && node(a, "B5").getAttribute("class").indexOf("sp-root") > 0, "setbridgeprio: B5 is its own root until it hears better (it is the best)");
+  var pc = q(a, 'input[data-cost="B2|1"]'); pc.value = "50"; pc.dispatchEvent(new Event("change", { bubbles: true }));
+  check(/brctl setpathcost B2 eth0 50/.test(txt(q(a, ".rt-log"))), "setpathcost");
+  click(btn(a, "Reset"));
+  check(qa(a, ".sp-node.sp-root").length === 5 && /0 BPDUs in flight/.test(txt(q(a, ".rt-status"))), "reset");
+  // custom network
+  var b = $("b");
+  check(qa(b, ".sp-link").length === 4 && qa(b, ".sp-card").length === 3 && /bridge forward delay\s+6\.00/.test(txt(q(b, '.sp-card[data-card="B1"] pre'))), "custom topology with 4 links (a parallel pair) and forward delay 6");
+  // errors
+  function bad(attrs) { var d = document.createElement("div"); Object.keys(attrs).forEach(function (k) { d.setAttribute("data-" + k, attrs[k]); }); document.body.appendChild(d); ProtoDemo.protocols.stp(d); return txt(q(d, ".rt-err")); }
+  check(/priority between 0 and 65535/.test(bad({ links: "B1-B2", priorities: "B1: 99999" })) && /forward delay - 1/.test(bad({ links: "B1-B2", "forward-delay": "5" })) && /Unknown bridge/.test(bad({ links: "B1-B2", priorities: "B9: 1" })), "errors");
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); }
+$("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok");
+});
+</script>
+</body></html>

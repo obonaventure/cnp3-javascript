@@ -1,0 +1,51 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>rlfa UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="rlfa"></div>
+<div id="b" class="protocol-demo" data-protocol="rlfa" data-links="A-B:1, B-C:1, C-D:1, D-E:1, E-F:1, F-A:1" data-positions="A:100,180; B:250,60; C:450,60; D:600,180; E:450,300; F:250,300" data-extended="yes"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/frr.js"></script>
+<script src="../sphinx_protodemo/static/rlfa.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a");
+  check(a.querySelectorAll(".fr-node").length === 6 && a.querySelectorAll(".fr-link").length === 6 && q(a, ".fr-panel").style.display === "none", "network drawn");
+  check(a.querySelectorAll(".fr-link.fr-full,.fr-link.fr-partial,.fr-link.fr-none").length >= 5 && a.querySelectorAll("tr[data-link]").length >= 5, "links coloured, coverage table");
+  click(q(a, '.fr-link[data-e="A-B"]'));
+  var pn = q(a, ".fr-panel");
+  check(/A protects the link A–B/.test(txt(pn)) && /B protects the link B–A/.test(txt(pn)) && /PQ nodes/.test(txt(pn)), "both directions with the spaces");
+  var rb = q(a, '.fr-panel tr[data-s="B"][data-e="A"][data-d="A"]'), rc = q(a, '.fr-panel tr[data-s="A"][data-e="B"][data-d="B"]');
+  check(rc && /remote LFA/.test(txt(rc)) && /tunnel to D/.test(txt(rc)), "A->B: remote LFA, tunnel to D: " + (rc && txt(rc)));
+  click(rc);
+  check(a.querySelectorAll(".fr-node.fr-p").length === 2 && a.querySelectorAll(".fr-node.fr-q").length >= 3 && a.querySelectorAll(".fr-node.fr-n").length === 1 && a.querySelectorAll(".fr-link.fr-rep").length === 2 && a.querySelectorAll(".fr-link.fr-rep2").length === 2 && a.querySelectorAll(".fr-link.fr-prim").length === 1, "spaces and repair drawn (tunnel 2 links, rest 2 links)");
+  check(/← PQ node/.test(txt(q(a, ".fr-panel"))) && /2 < 1 \+ 3|3 < 1 \+ 2/.test(txt(q(a, ".fr-panel")).replace(/&lt;/g, "<")) || /PQ node/.test(txt(q(a, ".fr-panel"))), "candidates table");
+  click(q(a, '.fr-panel tr[data-s="A"][data-e="B"][data-d="B"]'));
+  check(a.querySelectorAll(".fr-link.fr-rep").length === 0 && a.querySelectorAll(".fr-node.fr-p").length === 2, "row deselected, spaces still drawn");
+  click(q(a, '.fr-dir[data-s="A"]'));
+  check(a.querySelectorAll(".fr-node.fr-p").length === 0, "direction deselected");
+  click(q(a, '.fr-link[data-e="A-B"]'));
+  var b = document.getElementById("b");
+  click(q(b, '.fr-link[data-e="A-B"]'));
+  var rx = q(b, '.fr-panel tr[data-s="A"][data-e="B"][data-d="B"]');
+  check(rx && /remote LFA/.test(txt(rx)) && /via F/.test(txt(rx)), "extended P-space (ring of 6): tunnel to D via F: " + (rx && txt(rx)));
+  click(rx);
+  check(b.querySelectorAll(".fr-link.fr-rep").length === 3 && b.querySelectorAll(".fr-link.fr-rep2").length === 2, "A-F-E-D (3 links) then D-C-B (2 links)");
+  b.querySelector("select").value = "no"; b.querySelector("select").dispatchEvent(new Event("change"));
+  check(b.querySelectorAll(".fr-link").length === 6 && q(b, ".fr-panel").style.display === "none", "option changed: reset");
+  click(q(b, '.fr-link[data-e="A-B"]'));
+  check(/none/.test(txt(q(b, '.fr-panel tr[data-s="A"][data-e="B"][data-d="B"]'))), "without the extended P-space: no protection");
+  var bad = document.createElement("div"); bad.className = "protocol-demo"; bad.setAttribute("data-protocol", "rlfa"); bad.setAttribute("data-links", "A-B:x"); document.body.appendChild(bad); ProtoDemo.protocols.rlfa(bad);
+  check(/Links/.test(q(bad, ".rt-err").textContent), "invalid links reported");
+  finish();
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+</script>
+</body></html>

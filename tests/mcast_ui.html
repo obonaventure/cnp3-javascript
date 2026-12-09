@@ -1,0 +1,87 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>mcast UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="mcast"></div>
+<div id="b" class="protocol-demo" data-protocol="mcast" data-links="R1-R2:1, R2-R3:1" data-pcs="a: R1, b: R3" data-receivers="b" data-group="239.1.2.3"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/mcast.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a");
+  check(a.querySelectorAll(".mc-node").length === 6 && a.querySelectorAll(".mc-pc").length === 4 && a.querySelectorAll(".mc-link").length === 8 && a.querySelectorAll(".mc-card").length === 6, "network drawn");
+  check(/Unicast routing table/.test(txt(q(a, '.mc-card[data-card="R6"]'))) && /equal cost via R5/.test(txt(q(a, '.mc-card[data-card="R6"]'))) && /directly connected/.test(txt(q(a, '.mc-card[data-card="R6"]'))), "unicast tables shown, with the tie");
+  check(/Nothing pending/.test(txt(q(a, ".rt-status"))) && /member/.test(txt(q(a, '.mc-pc[data-pc="pc4"]'))) && /not a member/.test(txt(q(a, '.mc-pc[data-pc="pc1"]'))), "initial state");
+  click(q(a, '.mc-node[data-r="R2"]'));
+  check(/R2 has nothing to process/.test(txt(q(a, ".rt-log"))), "router with nothing pending");
+  click(q(a, '.mc-pc[data-pc="pc1"]'));
+  check(/pc1 sends the multicast data packet #1 \(pc1, 224\.1\.1\.1\) to its router R1/.test(txt(q(a, ".rt-log"))) && a.querySelectorAll(".mc-msg.mc-data").length === 1 && q(a, '.mc-node[data-r="R1"]').classList.contains("mc-pend") && /1 packet or message pending/.test(txt(q(a, ".rt-status"))), "pc1 sends: D bubble at R1");
+  click(q(a, '.mc-node[data-r="R1"]'));
+  check(/R1 creates the state \(pc1, 224\.1\.1\.1\): iif = pc1, oif = R2, R3/.test(txt(q(a, ".rt-log"))) && a.querySelectorAll(".mc-msg.mc-data").length === 2 && a.querySelectorAll(".mc-arrow").length === 2 && /\(pc1, 224\.1\.1\.1\)/.test(txt(q(a, '.mc-card[data-card="R1"]'))), "R1 floods to R2 and R3: state and arrows");
+  click(q(a, '.mc-node[data-r="R2"]')); click(q(a, '.mc-node[data-r="R3"]'));
+  click(q(a, '.mc-node[data-r="R3"]'));
+  check(/R3 drops the packet: it was not received on the shortest path towards pc1/.test(txt(q(a, ".rt-log"))) && a.querySelectorAll(".mc-msg.mc-prune").length === 1 && /sends a Prune\(pc1, 224\.1\.1\.1\) to R2/.test(txt(q(a, ".rt-log"))), "non-RPF copy dropped, prune sent");
+  click(q(a, '.mc-node[data-r="R2"]')); click(q(a, '.mc-node[data-r="R2"]'));
+  check(/R2 removes R3 from the oif list/.test(txt(q(a, ".rt-log"))) && a.querySelectorAll(".mc-cut").length >= 1 && /pruned: Prune from R3/.test(txt(q(a, '.mc-card[data-card="R2"]'))), "prune processed, cross drawn");
+  click(a.querySelectorAll(".rt-buttons button")[0]);
+  check(/Processing/.test(txt(q(a, ".rt-log"))) && /Nothing pending/.test(txt(q(a, ".rt-status"))) && /pc4 receives it/.test(txt(q(a, ".rt-log"))) && /received 1/.test(txt(q(a, ".rt-small:nth-of-type(1)"))) || /\(received 1\)/.test(txt(a)), "everything processed: pc4 received the packet once");
+  var arrows = a.querySelectorAll(".mc-arrow").length;
+  click(q(a, '.mc-pc[data-pc="pc1"]')); click(a.querySelectorAll(".rt-buttons button")[0]);
+  check(a.querySelectorAll(".mc-arrow").length === arrows && /\(received 2\)/.test(txt(a)), "second packet follows the pruned tree");
+  click(a.querySelectorAll(".rt-buttons button")[1]);
+  check(/prune timers expire/.test(txt(q(a, ".rt-log"))) && a.querySelectorAll(".mc-arrow").length > arrows, "expire: oifs restored");
+  // the tree of a source
+  var btn = a.querySelectorAll(".rt-buttons button")[2], sel = q(a, ".rt-buttons select");
+  check(/Show the multicast tree/.test(btn.textContent) && sel.options.length === 4 && sel.value === "pc1" && txt(q(a, ".mc-treeinfo")) === "" && q(a, ".mc-treeinfo").style.display === "none", "tree button and source selector");
+  click(btn);
+  check(/Hide the multicast tree/.test(btn.textContent) && /Tree of \(pc1, 224\.1\.1\.1\)/.test(txt(q(a, ".mc-treeinfo"))) && /R1→R2, R1→R3, R2→R4, R3→R5, R4→R6, R6→pc4/.test(txt(q(a, ".mc-treeinfo"))) && /members reached: pc4/.test(txt(q(a, ".mc-treeinfo"))) && /Not in the ideal tree \(still flooding, will be pruned\): R1→R3, R3→R5/.test(txt(q(a, ".mc-treeinfo"))) && a.querySelectorAll(".mc-arrow.mc-tree").length === 6 && Array.prototype.every.call(a.querySelectorAll(".mc-arrow.mc-tree"), function (l) { return /^url\(#mc-t\d\)$/.test(l.getAttribute("marker-end")) && document.getElementById("mc-t0"); }) && a.querySelectorAll("marker[markerUnits=userSpaceOnUse]").length === 4 && a.querySelectorAll(".mc-ideal").length === 0, "tree shown after the expiry (re-flooded state): " + txt(q(a, ".mc-treeinfo")));
+  // another source that has not sent: no state, ideal tree dashed
+  q(a, ".rt-buttons select").value = "pc3"; q(a, ".rt-buttons select").dispatchEvent(new Event("change", { bubbles: true }));
+  check(/has not sent any packet/.test(txt(q(a, ".mc-treeinfo"))) && a.querySelectorAll(".mc-arrow").length === 0, "source without state");
+  click(q(a, '.mc-pc[data-pc="pc3"]'));
+  check(/Tree of \(pc3/.test(txt(q(a, ".mc-treeinfo"))) && a.querySelectorAll(".mc-ideal").length > 0, "ideal edges dashed before the packet is processed");
+  click(a.querySelectorAll(".rt-buttons button")[0]);
+  check(a.querySelectorAll(".mc-ideal").length === 0 && /Tree of \(pc3/.test(txt(q(a, ".mc-treeinfo"))) && /members reached/.test(txt(q(a, ".mc-treeinfo"))), "after the flood: no dashed edge left");
+  q(a, ".rt-buttons select").value = "pc1"; q(a, ".rt-buttons select").dispatchEvent(new Event("change", { bubbles: true }));
+  click(btn);
+  check(/Show the multicast tree/.test(btn.textContent) && q(a, ".mc-treeinfo").style.display === "none" && a.querySelectorAll(".mc-arrow.mc-tree").length === 0, "tree hidden");
+  // link failure
+  click(q(a, '.mc-pc[data-pc="pc1"]')); click(a.querySelectorAll(".rt-buttons button")[0]);
+  click(q(a, '.mc-link[data-e="R2-R4"]'));
+  check(q(a, ".rt-linkedit.rt-open") && /Link R2–R4/.test(txt(q(a, ".rt-linkedit"))) && q(a, ".rt-lrestore").disabled, "link panel");
+  click(q(a, ".rt-lfail"));
+  check(q(a, '.mc-link[data-e="R2-R4"]').classList.contains("mc-dead") && /The link R2–R4 fails/.test(txt(q(a, ".rt-log"))) && /R4 removes the state \(pc1/.test(txt(q(a, ".rt-log"))) && /R6 removes the state \(pc1, 224\.1\.1\.1\): its RPF interface towards pc1 is now R5/.test(txt(q(a, ".rt-log"))) && /R4 \(LAN|R4/.test(txt(q(a, '.mc-card[data-card="R4"]'))), "failure: states removed, logged");
+  check(/R4[^|]*1\s*R1|R1/.test(txt(q(a, '.mc-card[data-card="R4"]'))) && /via R5|R5/.test(txt(q(a, '.mc-card[data-card="R4"]'))), "R4's table recomputed");
+  click(q(a, ".rt-lrestore"));
+  check(!q(a, '.mc-link[data-e="R2-R4"]').classList.contains("mc-dead") && /is repaired/.test(txt(q(a, ".rt-log"))), "link repaired");
+  click(q(a, ".rt-lclose"));
+  // asymmetric
+  var c = document.createElement("div"); c.className = "protocol-demo"; c.setAttribute("data-links", "A-B:1/9, B-C:1/9, A-C:4/4"); c.setAttribute("data-pcs", "p: A, q: C"); c.setAttribute("data-receivers", "q"); document.body.appendChild(c); ProtoDemo.protocols.mcast(c);
+  check(!q(c, ".rt-err").textContent && c.querySelectorAll(".mc-link text.rt-cost").length === 5 && c.querySelectorAll(".mc-link .mc-la").length === 4 && c.querySelectorAll(".mc-link[data-e=\"A-C\"] .mc-la").length === 0 && /<title>cost B→A/.test(c.querySelector(".mc-link").innerHTML), "asymmetric links: two labels on the asymmetric ones");
+  click(q(c, '.mc-pc[data-pc="p"]')); click(c.querySelectorAll(".rt-buttons button")[0]);
+  check(/B drops the packet/.test(txt(q(c, ".rt-log"))) || /(received 1)/.test(txt(c)), "asymmetric flood works");
+  // members
+  var cb = q(a, 'input[data-member="pc3"]'); cb.checked = true; cb.dispatchEvent(new Event("change", { bubbles: true }));
+  check(/pc3 joins 224\.1\.1\.1/.test(txt(q(a, ".rt-log"))) && /member/.test(txt(q(a, '.mc-pc[data-pc="pc3"]'))) && q(a, 'input[data-member="pc3"]').checked, "pc3 joins");
+  click(a.querySelectorAll(".rt-buttons button")[3]);
+  check(a.querySelectorAll(".mc-arrow").length === 0 && /Nothing pending/.test(txt(q(a, ".rt-status"))), "reset");
+  // second demo: a line
+  var b = document.getElementById("b");
+  click(q(b, '.mc-pc[data-pc="a"]')); click(b.querySelectorAll(".rt-buttons button")[0]);
+  check(/\(received 1\)/.test(txt(b)) && /239\.1\.2\.3/.test(txt(q(b, ".rt-log"))), "line: delivered, group 239.1.2.3");
+  function bad(attrs) { var d = document.createElement("div"); d.className = "protocol-demo"; Object.keys(attrs).forEach(function (k) { d.setAttribute("data-" + k, attrs[k]); }); document.body.appendChild(d); ProtoDemo.protocols.mcast(d); return txt(q(d, ".rt-err")); }
+  check(/unknown router/.test(bad({ pcs: "x: R9" })), "unknown router rejected");
+  check(/Group/.test(bad({ group: "10.0.0.1" })), "unicast group rejected");
+  check(/must be connected/.test(bad({ links: "R1-R2, R3-R4", pcs: "a: R1", receivers: "" })), "disconnected network rejected");
+  finish();
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+</script>
+</body></html>

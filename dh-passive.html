@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Diffie-Hellman without man in the middle</title></head>
+<body style="font-family:sans-serif;max-width:1150px;margin:1em auto;padding:0 1em">
+<h1>Diffie-Hellman without man in the middle</h1>
+<p>Eve only listens. Alice and Bob get the same key. With such a small <em>p</em> Eve finds it by brute force; with a 2048-bit <em>p</em> she could not.</p>
+<div class="protocol-demo" data-protocol="dh" data-p="23" data-g="5" data-alice-secret="6" data-bob-secret="15"
+     data-message="Hello Bob" data-eve="passive" data-eve-secret="13"></div>
+<p><a href="dh-mitm.html">Same parameters, with a man in the middle</a> &middot; <a href="dh.html">All parameters</a></p>
+<script src="sphinx_protodemo/static/dh.js"></script>
+</body></html>

@@ -1,0 +1,83 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>evpn UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="evpn"></div>
+<div id="b" class="protocol-demo" data-protocol="evpn" data-links="PE1-P1:1, P1-PE2:1, P1-PE3:1" data-pe="PE1, PE2, PE3" data-rr="P1" data-evis="x: evi=1 pes=PE1+PE2+PE3" data-hosts="A: PE1 x 00:00:00:00:00:0a ip=10.0.0.1; B: PE2 x 00:00:00:00:00:0b ip=10.0.0.2"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/bgp.js"></script>
+<script src="../sphinx_protodemo/static/ibgp.js"></script>
+<script src="../sphinx_protodemo/static/vpn.js"></script>
+<script src="../sphinx_protodemo/static/evpn.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+function sel(a, h) { click(q(a, '.ev-host[data-h="' + h + '"]')); }
+function learn(a, h) { sel(a, h); click(q(a, ".ev-hlearn")); sel(a, h); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a");
+  check(a.querySelectorAll(".ev-node").length === 6 && a.querySelectorAll(".ev-node.ev-pe").length === 3 && a.querySelectorAll(".ev-host").length === 5 && a.querySelectorAll(".ev-link").length === 6 && a.querySelectorAll(".ev-sessg").length === 3, "network drawn");
+  check(/UPDATE EVPN Type 3 \(Inclusive Multicast\)/.test(txt(q(a, ".rt-log"))) && /ingress replication/.test(txt(q(a, ".rt-log"))) && /discards it: no EVI of PE2 imports the Route Target 65000:200/.test(txt(q(a, ".rt-log"))), "startup: Type 3 routes logged, PE2 discards the green ones");
+  check(/5 Inclusive Multicast \(Type 3\)/.test(txt(q(a, ".rt-status"))) && /0 MAC\/IP/.test(txt(q(a, ".rt-status"))), "status");
+  check(a.querySelectorAll(".ev-card").length === 6 && /BGP: none/.test(txt(q(a, '.ev-card[data-r="P1"]'))) && /EVI green/.test(txt(q(a, '.ev-card[data-r="PE1"]'))) && !/EVI green/.test(txt(q(a, '.ev-card[data-r="PE2"]'))) && /Flood list \(Type 3 routes\): PE2/.test(txt(q(a, '.ev-card[data-r="PE1"]'))), "cards");
+  // before learning: everything is flooded
+  var c12 = q(a, 'td[data-s="H1"][data-d="H2"]');
+  check(/✓ flood/.test(txt(c12)) && /✗/.test(txt(q(a, 'td[data-s="H1"][data-d="H4"]'))), "unknown MACs: flooded");
+  click(c12);
+  check(/not in the MAC-VRF of PE1/.test(txt(q(a, ".ev-panel"))) && /ingress replication/.test(txt(q(a, ".ev-panel"))) && /Copy to PE2/.test(txt(q(a, ".ev-panel"))) && /Copy to PE3/.test(txt(q(a, ".ev-panel"))) && /ARP request of H1 for 10\.0\.0\.2: the PE has no MAC\/IP binding/.test(txt(q(a, ".ev-panel"))), "flood details and ARP not suppressed");
+  click(q(a, 'td[data-s="H1"][data-d="H2"]'));
+  // learn
+  sel(a, "H2");
+  check(q(a, ".ev-hpanel.rt-open") && /not learned yet/.test(txt(q(a, ".ev-hpanel"))) && q(a, ".ev-hage").disabled && !q(a, ".ev-hlearn").disabled, "host panel");
+  click(q(a, ".ev-hlearn"));
+  check(/learns the MAC address 00:11:22:33:44:02/.test(txt(q(a, ".rt-log"))) && /Type 2 \(MAC\/IP Advertisement\)/.test(txt(q(a, ".rt-log"))) && /label1 2021/.test(txt(q(a, ".rt-log"))) && q(a, ".ev-host.ev-on"), "learning logged with the Type 2 fields");
+  check(/00:11:22:33:44:02/.test(txt(q(a, '.ev-card[data-r="PE1"]'))) && /PE PE2/.test(txt(q(a, '.ev-card[data-r="PE1"]'))), "PE1 learned the MAC of H2 from the route");
+  click(q(a, ".ev-hclose"));
+  learn(a, "H1");
+  var u = q(a, 'td[data-s="H1"][data-d="H2"]');
+  check(/✓ unicast/.test(txt(u)), "known MAC: unicast");
+  click(u);
+  check(/known the MAC address from the Type 2 route|knows the MAC address from the Type 2 route/.test(txt(q(a, ".ev-panel"))) && /EVI label/.test(txt(q(a, ".ev-panel"))) && /P router, no BGP/.test(txt(q(a, ".ev-panel"))) && /pops the EVI label/.test(txt(q(a, ".ev-panel"))) && /answered by PE1 from its Type 2 MAC\/IP routes/.test(txt(q(a, ".ev-panel"))), "unicast details + ARP suppression");
+  check(a.querySelectorAll(".ev-link.ev-path").length === 3 && a.querySelectorAll(".ev-node.ev-end").length === 1, "path drawn");
+  click(q(a, 'td[data-s="H1"][data-d="H2"]'));
+  // all hosts, then isolation
+  click(a.querySelectorAll(".rt-buttons button")[0]);
+  check(a.querySelectorAll(".ev-host.ev-on").length === 5 && /discarded: no EVI of PE2 imports/.test(txt(q(a, '.ev-card[data-r="PE2"]'))), "every host learned; PE2's table shows the discarded green routes");
+  // mobility
+  sel(a, "H1");
+  var opts = a.querySelectorAll(".ev-hsel option"); check(opts.length === 2 && opts[0].textContent === "PE2", "move targets: PE2 and PE3");
+  q(a, ".ev-hsel").value = "PE2"; click(q(a, ".ev-hgo"));
+  check(q(a, '.ev-host[data-h="H1"]') && /on PE2|is on PE2/.test(txt(q(a, ".ev-hpanel"))) && /stale entry/.test(txt(q(a, ".ev-hpanel"))) && /frames for the host are lost/.test(txt(q(a, ".rt-log"))), "host moved: stale entry");
+  check( /✗/.test(txt(q(a, 'td[data-s="H3"][data-d="H1"]'))), "frames for the moved host are lost");
+  click(q(a, ".ev-hlearn"));
+  check(/sequence number 1/.test(txt(q(a, ".rt-log"))) && /higher sequence number: the host moved; it withdraws/.test(txt(q(a, ".rt-log"))) && /✓ unicast/.test(txt(q(a, 'td[data-s="H3"][data-d="H1"]'))), "mobility: sequence number 1, PE1 withdraws, traffic restored");
+  // age out
+  click(q(a, ".ev-hage"));
+  check(/ages out the MAC address/.test(txt(q(a, ".rt-log"))) && /✓ flood/.test(txt(q(a, 'td[data-s="H3"][data-d="H1"]'))), "age out: flooded again");
+  click(q(a, ".ev-hclose"));
+  // link failure
+  click(q(a, '.ev-link[data-e="P1-P2"]')); check(q(a, ".rt-linkedit.rt-open"), "link panel");
+  click(q(a, ".rt-lfail"));
+  check(q(a, '.ev-link[data-e="P1-P2"]').classList.contains("ev-dead") && /fails/.test(txt(q(a, ".rt-log"))), "link failed");
+  click(q(a, ".rt-lrestore"));
+  var bs = a.querySelectorAll(".rt-buttons button")[1];
+  click(bs); check(/Show the iBGP sessions/.test(bs.textContent) && a.querySelector(".ev-hide") !== null, "sessions hidden"); click(bs);
+  // route reflector
+  var b = document.getElementById("b");
+  click(b.querySelectorAll(".rt-buttons button")[0]);
+  check(/✓ unicast/.test(txt(q(b, 'td[data-s="A"][data-d="B"]'))) && /route reflector/.test(txt(q(b, '.ev-card[data-r="P1"]'))) && /2:10\.0\.0\.1|10\.0\.0\.1:1/.test(txt(q(b, '.ev-card[data-r="P1"]'))), "route reflector holds the EVPN routes");
+  // errors
+  function bad(attrs) { var d = document.createElement("div"); d.className = "protocol-demo"; Object.keys(attrs).forEach(function (k) { d.setAttribute("data-" + k, attrs[k]); }); document.body.appendChild(d); ProtoDemo.protocols.evpn(d); return txt(q(d, ".rt-err")); }
+  check(/not a PE/.test(bad({ hosts: "X: P1 blue 00:00:00:00:00:01" })), "host on a P router rejected");
+  check(/unknown EVI/.test(bad({ hosts: "X: PE1 red 00:00:00:00:00:01" })), "unknown EVI rejected");
+  check(/same MAC address in the EVI/.test(bad({ hosts: "X: PE1 blue 00:00:00:00:00:01; Y: PE2 blue 00:00:00:00:00:01" })), "duplicate MAC rejected");
+  finish();
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+</script>
+</body></html>

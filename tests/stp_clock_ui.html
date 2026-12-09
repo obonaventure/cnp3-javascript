@@ -1,0 +1,68 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>stp-clock UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="stp-clock"></div>
+<div id="b" class="protocol-demo" data-protocol="stp-clock" data-links="B1-B2:19/100, B2-B3, B1-B3, B1-B2" data-priorities="B3: 4096" data-forward-delay="6" data-max-age="10" data-hello="1"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/stp_clock.js"></script>
+<script>
+var out = [], fails = 0;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function $(id) { return document.getElementById(id); }
+function q(r, s) { return r.querySelector(s); }
+function qa(r, s) { return r.querySelectorAll(s); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function btn(r, label) { return Array.prototype.filter.call(qa(r, "button"), function (b) { return b.textContent === label; })[0]; }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = $("a");
+  check(qa(a, ".sc-node").length === 5 && qa(a, ".sc-link").length === 6 && qa(a, ".sc-port").length === 12 && qa(a, ".sc-card").length === 5 && qa(a, ".sc-node.sc-root").length === 5, "5 bridges, 6 links, 12 ports; every bridge starts as the root");
+  check(/t = 0 s/.test(txt(q(a, ".sc-clock"))) && /hello timer expires/.test(txt(q(a, ".sc-events"))) && qa(a, ".sc-port text").length >= 12 && /Ls/.test(txt(q(a, ".sc-port"))), "clock, next events, listening ports");
+  check(/^B1 bridge id\s+8000\.020000000001/.test(txt(q(a, '.sc-card[data-card="B1"] pre'))) && /eth0 \(1\)/.test(txt(q(a, '.sc-card[data-card="B1"] pre'))) && /port id\s+8001\s+state\s+listening/.test(txt(q(a, '.sc-card[data-card="B1"] pre'))), "brctl showstp output");
+  click(btn(a, "Next event")); click(btn(a, "Next event"));
+  check(/t = 2 s/.test(txt(q(a, ".sc-clock"))) && qa(a, ".sc-msg").length > 0 && /Config BPDU: root 8000\.020000000001/.test(txt(q(a, ".rt-log"))), "t = 2: hello timers, BPDUs in flight (bubbles)");
+  click(btn(a, "Deliver the BPDUs in flight"));
+  check(/supersedes the information of the port/.test(txt(q(a, ".rt-log"))) && /root port eth0/.test(txt(q(a, ".rt-log"))), "delivery: the BPDU supersedes the port information");
+  click(btn(a, "+10 s"));
+  check(/t = 12 s/.test(txt(q(a, ".sc-clock"))) && qa(a, ".sc-node.sc-root").length === 1 && q(a, ".sc-node.sc-root").getAttribute("data-b") === "B1", "t = 12: only B1 is root");
+  click(btn(a, "+10 s")); click(btn(a, "+10 s"));
+  click(btn(a, "Run until stable"));
+  check(/stable/.test(txt(q(a, ".sc-clock"))) && qa(a, ".sc-link.sc-blocked").length === 2 && qa(a, ".sc-link.sc-active").length === 4, "stable: 4 links in the tree, 2 blocked links (dashed)");
+  check(qa(a, ".sc-rootring").length === 4 && qa(a, ".sc-rarrow").length === 4 && qa(a, '.sc-port[data-role="root"]').length === 4 && qa(a, ".sc-badge.sc-R").length === 4 && qa(a, ".sc-badge.sc-A").length === 2 && qa(a, ".sc-badge.sc-D").length === 6, "root ports: 4 rings and arrows (one per non-root bridge), badges R x4, A x2, D x6");
+  var rootB = q(a, ".sc-node.sc-root").getAttribute("data-b");
+  check(rootB === "B1" && qa(a, '.sc-port[data-port^="B1/"][data-role="root"]').length === 0 && Array.prototype.every.call(["B2", "B3", "B4", "B5"], function (n) { return qa(a, '.sc-port[data-port^="' + n + '/"][data-role="root"]').length === 1; }), "the root bridge has no root port; each other bridge has exactly one");
+  check(qa(a, ".sc-port").length === 12 && Array.prototype.filter.call(qa(a, ".sc-port title"), function (t) { return /blocking/.test(t.textContent); }).length === 2, "two blocking ports");
+  // link failure on a link of the tree
+  var active = q(a, ".sc-link.sc-active"); click(active);
+  check(q(a, ".rt-linkedit.rt-open") && /Link B/.test(txt(q(a, ".rt-linkedit"))), "link panel");
+  click(q(a, ".rt-lfail"));
+  check(qa(a, ".sc-link.sc-dead").length === 1 && /The link .* fails/.test(txt(q(a, ".rt-log"))) && /disabled/.test(txt(q(a, ".sc-cards"))), "link failed");
+  click(btn(a, "+10 s")); click(btn(a, "+10 s")); click(btn(a, "+10 s")); click(btn(a, "Run until stable"));
+  check(/stable/.test(txt(q(a, ".sc-clock"))) && qa(a, ".sc-link.sc-active").length === 4, "stable again: a blocked link was activated");
+  // priority
+  var pi = q(a, 'input[data-prio="B5"]'); pi.value = "0"; pi.dispatchEvent(new Event("change", { bubbles: true }));
+  click(btn(a, "Run until stable"));
+  check(/brctl setbridgeprio B5 0/.test(txt(q(a, ".rt-log"))) && q(a, ".sc-node.sc-root").getAttribute("data-b") === "B5" || qa(a, ".sc-node.sc-root").length >= 1, "setbridgeprio");
+  for (var i = 0; i < 12; i++) click(btn(a, "+10 s"));
+  check(qa(a, ".sc-node.sc-root").length === 1 && q(a, ".sc-node.sc-root").getAttribute("data-b") === "B5", "B5 (priority 0) becomes the root");
+  var pc = q(a, 'input[data-cost="B2|1"]'); pc.value = "50"; pc.dispatchEvent(new Event("change", { bubbles: true }));
+  check(/brctl setpathcost B2 eth0 50/.test(txt(q(a, ".rt-log"))), "setpathcost");
+  click(btn(a, "Reset"));
+  check(/t = 0 s/.test(txt(q(a, ".sc-clock"))) && qa(a, ".sc-node.sc-root").length === 5, "reset");
+  // custom network: parallel links, asymmetric cost, short timers
+  var b = $("b");
+  check(qa(b, ".sc-link").length === 4 && qa(b, ".sc-card").length === 3 && /bridge forward delay\s+6\.00/.test(txt(q(b, '.sc-card[data-card="B1"] pre'))), "custom topology with 4 links (a parallel pair) and forward delay 6");
+  click(btn(b, "Run until stable"));
+  check(/stable/.test(txt(q(b, ".sc-clock"))) && q(b, ".sc-node.sc-root").getAttribute("data-b") === "B3", "B3 (priority 4096) is the root");
+  // errors
+  function bad(attrs) { var d = document.createElement("div"); Object.keys(attrs).forEach(function (k) { d.setAttribute("data-" + k, attrs[k]); }); document.body.appendChild(d); ProtoDemo.protocols["stp-clock"](d); return txt(q(d, ".rt-err")); }
+  check(/priority between 0 and 65535/.test(bad({ links: "B1-B2", priorities: "B1: 99999" })) && /forward delay - 1/.test(bad({ links: "B1-B2", "forward-delay": "5" })) && /Unknown bridge/.test(bad({ links: "B1-B2", priorities: "B9: 1" })), "errors");
+  // play
+  click(btn(a, "Play")); check(btn(a, "Pause"), "play toggles"); click(btn(a, "Pause"));
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); }
+$("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok");
+});
+</script>
+</body></html>

@@ -1,0 +1,141 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ibgp UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="ibgp" data-delay="0"></div>
+<div id="b" class="protocol-demo" data-protocol="ibgp" data-delay="0" data-links="R1-R2:1, R2-R3:1" data-external="R1: 100" data-sessions="R1~R2, R2>R3" data-nexthopself="no"></div>
+<div id="c" class="protocol-demo" data-protocol="ibgp" data-delay="60" data-links="R1-R2:1, R2-R3:1" data-external="R1: 100" data-sessions="mesh"></div>
+<div id="d" class="protocol-demo" data-protocol="ibgp" data-delay="0" data-links="E1-X:1, X-Y:1, Y-E2:1" data-positions="E1:80,180; X:260,180; Y:440,180; E2:620,180" data-sessions="X~E2, Y~E1" data-external="E1: 100; E2: 100"></div>
+<div id="e" class="protocol-demo" data-protocol="ibgp" data-delay="0" data-links="S-M:1, M-E1:5, M-E2:1" data-sessions="S~E1, M~E1, M~E2" data-external="E1: 100; E2: 100"></div>
+<div id="f" class="protocol-demo" data-protocol="ibgp" data-delay="0" data-links="R1-R3:1, R3-R4:1" data-sessions="R1~R4" data-external="R1: 100"></div>
+<div id="g" class="protocol-demo" data-protocol="ibgp" data-delay="0" data-links="A-B:1, A-C:1, B-C:1" data-sessions="A>C, B>C, A~B" data-routerids="A=10.0.0.1, B=10.0.0.2, C=10.0.0.3" data-clusters="A=7, B=7" data-external="C: 100"></div>
+<pre id="result">RUNNING</pre>
+<script>
+window.requestAnimationFrame = function (cb) { return setTimeout(function () { cb(performance.now()); }, 16); };
+window.cancelAnimationFrame = function (id) { clearTimeout(id); };
+</script>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/bgp.js"></script>
+<script src="../sphinx_protodemo/static/ibgp.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+// BGP rows of a router: [mark, from, path, lp, med, igp, next hop, lost at]
+function rows(root, r) {
+  var res = [], tabs = root.querySelectorAll('.rt-card[data-r="' + r + '"] table');
+  Array.prototype.forEach.call(tabs[0].querySelectorAll("tr"), function (tr) { var td = tr.querySelectorAll("td"); if (td.length === 10) res.push(Array.prototype.map.call(td, function (x) { return x.textContent; })); });
+  return res;
+}
+function igp(root, r) {
+  var res = {}, tabs = root.querySelectorAll('.rt-card[data-r="' + r + '"] table');
+  Array.prototype.forEach.call(tabs[1].querySelectorAll("tr"), function (tr) { var td = tr.querySelectorAll("td"); if (td.length === 3) res[td[0].textContent.replace(/ ←.*/, "")] = td[1].textContent + "/" + td[2].textContent; });
+  return res;
+}
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a"), bt = a.querySelectorAll(".rt-buttons button");
+  check(a.querySelectorAll(".rt-node").length === 5 && a.querySelectorAll(".ib-sess").length === 10 && a.querySelectorAll(".rt-link").length === 5 && a.querySelectorAll(".ib-ext").length === 3, "5 routers, 10 iBGP sessions (full mesh), 5 internal links, 3 external boxes");
+  check(a.querySelectorAll(".rt-card").length === 5 && a.querySelectorAll(".rt-card tr.rt-empty").length === 5, "no BGP route yet");
+  check(JSON.stringify(igp(a, "R4")) === '{"R1":"2/R1","R2":"6/R2, R5","R3":"7/R5","R5":"4/R5"}', "the IGP routing table of R4 is shown (ECMP to R2: 6 via R2 or R5): " + JSON.stringify(igp(a, "R4")));
+  click(q(a, '.rt-node[data-r="R1"]'));
+  check(rows(a, "R4").length === 1 && rows(a, "R4")[0][0] === ">" && rows(a, "R4")[0][1] === "R1" && rows(a, "R4")[0][5] === "2", "R4 learns the route of R1 with IGP cost 2: " + JSON.stringify(rows(a, "R4")));
+  check(q(a, '.rt-node[data-r="R4"] .ib-egress').textContent === "exit: R1" && q(a, '.rt-node[data-r="R1"] .ib-egress').textContent === "exits here", "egress shown under the routers");
+  check(q(a, '.rt-card[data-r="R4"] .ib-nh') && /BGP next hop/.test(q(a, '.rt-card[data-r="R4"] .ib-nh').textContent), "the IGP row of the BGP next hop is marked");
+  check(/receives its external route/.test(q(a, ".rt-log").textContent) && /Sends UPDATE to R2, R3, R4, R5/.test(q(a, ".rt-log").textContent), "log: injection and the UPDATEs to the 4 peers");
+  click(q(a, '.rt-node[data-r="R2"]'));
+  check(rows(a, "R1").some(function (r) { return r[0] === ">" && r[1] === "R2" && r[7] === ""; }) && rows(a, "R1").some(function (r) { return r[1] === "ext" && r[7] === "MED"; }), "R2 (MED 10) beats R1's own route (MED 20) at R1: lost at MED");
+  check(/Decision process/.test(q(a, ".rt-log").textContent) && /lowest MED/.test(q(a, ".rt-log").textContent), "the log shows the decision steps");
+  click(a.querySelectorAll(".rt-buttons button")[0]);   // R3 too
+  var r4 = rows(a, "R4");
+  check(r4.length === 2 && r4[0][0] === ">" && r4[0][6] === "R2" && r4[1][6] === "R3" && r4[1][7] === "IGP cost", "R4: R2 (IGP 6) over R3 (IGP 7), lost at the IGP cost: " + JSON.stringify(r4));
+  // change an IGP cost: R2-R4 (link index 1) becomes 20 -> R4 goes through R5 anyway: R2 is reachable via R5 (4+2 = 6); make R4-R5 expensive too
+  click(q(a, '.rt-link[data-e="R2-R4"] .rt-hit'));
+  check(q(a, ".rt-linkedit.rt-open .rt-lcost").value === "6", "IGP link editor opens with the cost");
+  q(a, ".rt-linkedit.rt-open .rt-lcost").value = "1"; click(q(a, ".rt-linkedit.rt-open .rt-lset"));
+  check(q(a, '.rt-link[data-e="R2-R4"] .rt-cost').textContent === "1" && igp(a, "R4").R2 === "1/R2" && /IGP link/.test(q(a, ".rt-log").textContent), "IGP cost changed: tables recomputed");
+  q(a, ".rt-linkedit.rt-open .rt-lcost").value = "99"; click(q(a, ".rt-linkedit.rt-open .rt-lset"));
+  check(q(a, ".rt-linkedit.rt-open .rt-lerr").textContent.length > 0, "invalid cost rejected");
+  // a session fails
+  var sidx = Array.prototype.map.call(a.querySelectorAll(".ib-sess"), function (g) { return g.getAttribute("aria-label"); }).findIndex(function (t) { return /R2 - R4/.test(t); });
+  click(a.querySelectorAll(".ib-sess .ib-hit")[sidx]);
+  click(q(a, ".rt-linkedit.rt-open .rt-lfail"));
+  check(a.querySelectorAll(".ib-sess.ib-down").length === 1 && /goes down/.test(q(a, ".rt-log").textContent), "session drawn as failed");
+  click(q(a, ".rt-linkedit.rt-open .rt-lrestore"));
+  check(a.querySelectorAll(".ib-sess.ib-down").length === 0, "restored");
+  // hide / show the iBGP sessions (drawing only)
+  var hb = a.querySelectorAll(".rt-buttons button")[2];
+  check(/Hide the iBGP sessions/.test(hb.textContent) && getComputedStyle(q(a, ".ib-sess")).display !== "none", "sessions visible at first");
+  click(hb);
+  check(/Show the iBGP sessions/.test(hb.textContent) && getComputedStyle(q(a, ".ib-sess")).display === "none" && a.querySelectorAll(".ib-sess").length === 10, "hidden (still there)");
+  click(q(a, '.rt-node[data-r="R1"]')); click(q(a, '.rt-node[data-r="R1"]'));   // withdraw and receive again: the sessions keep working while hidden
+  var nlog = a.querySelectorAll(".rt-log .rt-entry").length;
+  click(q(a, '.rt-node[data-r="R2"]')); click(q(a, '.rt-node[data-r="R2"]'));   // R2 withdraws and receives again
+  check(a.querySelectorAll(".rt-log .rt-entry").length > nlog + 2 && rows(a, "R4")[0][0] === ">" && rows(a, "R4")[0][6] === "R2", "hidden sessions still carry the routes (R4 uses R2 again)");
+  click(bt[4]);   // reset keeps the choice
+  check(getComputedStyle(q(a, ".ib-sess")).display === "none", "the choice survives a reset");
+  click(hb);
+  check(/Hide the iBGP sessions/.test(hb.textContent) && getComputedStyle(q(a, ".ib-sess")).display !== "none", "shown again");
+  click(bt[4]);
+  check(a.querySelectorAll(".rt-card tr.rt-empty").length === 5, "reset");
+  // route reflection and next-hop-self = no
+  var b = document.getElementById("b");
+  check(b.querySelectorAll(".ib-sess").length === 2 && b.querySelectorAll(".rt-rrtag, .ib-rrtag").length === 1, "2 sessions, one route reflector tag");
+  click(q(b, '.rt-node[data-r="R1"]'));
+  var rb = rows(b, "R2");
+  check(rb.length === 1 && rb[0][0] === "✗" && rb[0][7] === "ineligible", "without next-hop-self the route is ineligible at R2: " + JSON.stringify(rb));
+  check(/needs next-hop-self/.test(q(b, ".rt-log").textContent) && q(b, '.rt-card[data-r="R2"] tr.ib-bad'), "the reason is given");
+  // configuration given by attributes (as in a Sphinx document): topology, positions, sessions, external routes
+  var d = document.getElementById("d");
+  check(d.querySelectorAll(".rt-node").length === 4 && d.querySelectorAll(".ib-sess").length === 2 && d.querySelectorAll(".rt-link").length === 3 && d.querySelectorAll(".ib-ext").length === 2, "custom topology, sessions and external routes");
+  check(q(d, '.rt-node[data-r="X"] circle').getAttribute("cx") === "260" && q(d, '.rt-node[data-r="E2"] circle').getAttribute("cy") === "180", "router positions from data-positions");
+  var pb = d.querySelectorAll(".rt-buttons button")[3];
+  check(/Show the paths/.test(pb.textContent) && q(d, ".ib-paths").style.display === "none", "paths panel hidden at first");
+  click(q(d, '.rt-node[data-r="E1"]')); click(q(d, '.rt-node[data-r="E2"]'));
+  click(pb);
+  check(q(d, ".ib-paths").style.display !== "none" && /Hide the paths/.test(pb.textContent) && d.querySelectorAll(".ib-paths tr[data-src]").length === 4, "the paths of the 4 routers are listed");
+  var prow = function (root, r) { return q(root, '.ib-paths tr[data-src="' + r + '"]').textContent.replace(/\s+/g, " "); };
+  check(/X → Y → X/.test(prow(d, "X")) && /loop/.test(prow(d, "X")) && /loop/.test(prow(d, "Y")) && /leaves the AS at E1/.test(prow(d, "E1")), "loop X -> Y -> X detected: " + prow(d, "X"));
+  check(d.querySelectorAll(".rt-node.ib-lp").length === 2 && d.querySelectorAll(".ib-fwd").length === 2, "the routers of the loop are marked; 2 forwarding arrows (X and Y)");
+  click(q(d, '.ib-paths tr[data-src="X"]'));
+  check(d.querySelectorAll(".rt-link.rt-loopl").length >= 1 && q(d, ".ib-paths tr.ib-sel"), "the selected path is drawn (loop in purple)");
+  click(pb); check(q(d, ".ib-paths").style.display === "none" && d.querySelectorAll(".rt-loopl,.ib-lp,.ib-fwd").length === 0, "hidden: drawing cleaned");
+  // deflection
+  var e = document.getElementById("e"), eb = e.querySelectorAll(".rt-buttons button");
+  click(eb[0]); click(eb[3]);
+  check(/deflected/.test(prow(e, "S")) && /M sends it to E2 although the previous router chose E1/.test(prow(e, "S")) && e.querySelectorAll(".rt-node.ib-df").length === 1 && q(e, ".rt-node.ib-df").getAttribute("data-r") === "M", "deflection at M: " + prow(e, "S"));
+  // blackhole
+  var f = document.getElementById("f"), fb = f.querySelectorAll(".rt-buttons button");
+  click(fb[0]); click(fb[3]);
+  check(/blackhole/.test(prow(f, "R4")) && /R3 has no BGP route/.test(prow(f, "R4")) && /no BGP route: dropped at the source/.test(prow(f, "R3")) && q(f, ".rt-node.ib-bh").getAttribute("data-r") === "R3", "blackhole at R3: " + prow(f, "R4"));
+  check(/leaves the AS at R1/.test(prow(f, "R1")) && /blackhole \(a router on the way has no route\): 1/.test(q(f, ".ib-paths").textContent), "R1 exits");
+  // link failure
+  var lk = document.getElementById("f"), lb = lk.querySelectorAll(".rt-buttons button");
+  click(lb[4]); click(lb[0]);
+  click(q(lk, '.rt-link[data-e="R3-R4"]'));
+  var pnl = q(lk, ".rt-linkedit.rt-open");
+  check(pnl && !pnl.querySelector(".rt-lfail").disabled && pnl.querySelector(".rt-lrestore").disabled, "link panel: fail enabled");
+  click(pnl.querySelector(".rt-lfail"));
+  check(q(lk, '.rt-link[data-e="R3-R4"]').classList.contains("rt-down") && /R4.*R1|R1.*R4/.test(q(lk, ".rt-log").textContent) && /goes down/.test(q(lk, ".rt-log").textContent) && /fails/.test(q(lk, ".rt-log").textContent), "link failed: drawn down, session cut logged");
+  click(pnl.querySelector(".rt-lrestore"));
+  check(!q(lk, '.rt-link[data-e="R3-R4"]').classList.contains("rt-down") && /comes back up/.test(q(lk, ".rt-log").textContent), "link repaired: session back");
+  // router IDs and cluster IDs
+  var g2 = document.getElementById("g"), gb = g2.querySelectorAll(".rt-buttons button");
+  click(gb[0]);
+  var ct = function (r) { return q(g2, '.rt-card[data-r="' + r + '"]').textContent.replace(/\s+/g, " "); };
+  check(/router ID 10\.0\.0\.1, cluster ID 7/.test(ct("A")) && /router ID 10\.0\.0\.3/.test(ct("C")) && !/cluster ID/.test(ct("C")), "router ID and cluster ID shown: " + ct("A").slice(0, 80));
+  click(gb[1]);
+  check(/ORIGINATOR_ID/.test(ct("B")) && /10\.0\.0\.3/.test(ct("B")) && /CLUSTER_LIST contains this route reflector's cluster ID \(7\)/.test(q(g2, ".rt-log").textContent), "originator shown; same cluster ID: loop detected in the log");
+  // animation: UPDATE in flight along a curve
+  var c = document.getElementById("c");
+  click(q(c, '.rt-node[data-r="R1"]'));
+  check(c.querySelectorAll(".rt-chip").length === 2, "two UPDATEs in flight");
+  setTimeout(function () {
+    check(rows(c, "R3").length === 1 && rows(c, "R3")[0][1] === "R1" && c.querySelectorAll(".rt-chip").length === 0, "delivered after the delay: R3 has the route");
+    finish();
+  }, 400);
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+</script>
+</body></html>

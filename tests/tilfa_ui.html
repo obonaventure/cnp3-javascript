@@ -1,0 +1,54 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>tilfa UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="tilfa" data-protect="node"></div>
+<div id="b" class="protocol-demo" data-protocol="tilfa" data-links="A-B:1, B-C:1, C-D:1, D-E:1, E-F:1, F-A:1" data-positions="A:100,180; B:250,60; C:450,60; D:600,180; E:450,300; F:250,300"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/frr.js"></script>
+<script src="../sphinx_protodemo/static/tilfa.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a");
+  check(a.querySelectorAll(".fr-node").length === 8 && a.querySelectorAll(".fr-link").length === 10 && q(a, ".fr-panel").style.display === "none", "network drawn");
+  check(a.querySelectorAll("tr[data-link]").length >= 6 && a.querySelectorAll(".fr-link.fr-full,.fr-link.fr-partial,.fr-link.fr-none").length >= 6, "coverage table and coloured links");
+  click(q(a, '.fr-link[data-e="N1-S"]'));
+  var pn = q(a, ".fr-panel");
+  check(/S protects against the failure of the router N1/.test(txt(pn)), "node protection: " + txt(pn).slice(0, 100));
+  var rd = q(a, '.fr-panel tr[data-s="S"][data-e="N1"][data-d="D"]');
+  check(rd && /Node-SID\(R2\)/.test(txt(rd)) && /Adj-SID\(R2→R3\)/.test(txt(rd)) && /§5\.3/.test(txt(rd)), "D: <Node-SID(R2), Adj-SID(R2→R3)>: " + (rd && txt(rd)));
+  click(rd);
+  var pn2 = txt(q(a, ".fr-panel"));
+  check(/Encoding of the post-convergence path S → N2 → R1 → R2 → R3 → D/.test(pn2) && /Verified/.test(pn2) && /end of the list/.test(pn2) && /Spaces/.test(pn2), "details: encoding, verification: " + pn2.slice(0, 120));
+  check(a.querySelectorAll(".fr-link.fr-prim").length === 3 && a.querySelectorAll(".fr-link.fr-rep").length >= 1 && a.querySelectorAll(".fr-node.fr-s").length === 1 && a.querySelectorAll(".fr-node.fr-e").length === 1 && a.querySelectorAll(".fr-node.fr-n").length === 1 && a.querySelectorAll(".fr-node.fr-p").length >= 2, "paths and spaces drawn");
+  click(q(a, '.fr-panel tr[data-s="S"][data-e="N1"][data-d="D"]'));
+  check(a.querySelectorAll(".fr-link.fr-rep").length === 0, "row deselected");
+  var sel = a.querySelectorAll("select");
+  sel[1].value = "1"; sel[1].dispatchEvent(new Event("change"));
+  click(q(a, '.fr-link[data-e="N1-S"]'));
+  check(/MSD/.test(txt(q(a, ".fr-panel"))) && /✗/.test(txt(q(a, ".fr-panel"))), "MSD 1: D cannot be repaired");
+  sel[0].value = "link"; sel[0].dispatchEvent(new Event("change"));
+  click(q(a, '.fr-link[data-e="N1-S"]'));
+  check(/the link S–N1/.test(txt(q(a, ".fr-panel"))), "link protection");
+  var b = document.getElementById("b");
+  click(q(b, '.fr-link[data-e="A-B"]'));
+  var rb = q(b, '.fr-panel tr[data-s="A"][data-e="B"][data-d="B"]');
+  check(rb && /Node-SID\(D\)/.test(txt(rb)) && /§5\.2/.test(txt(rb)), "ring of 6: one Node-SID(D): " + (rb && txt(rb)));
+  click(rb);
+  check(/outgoing interface towards F/.test(txt(q(b, ".fr-panel"))) && b.querySelectorAll(".fr-link.fr-rep").length === 3 && b.querySelectorAll(".fr-link.fr-rep2").length === 2, "A-F-E-D then D-C-B");
+  click(q(b, '.fr-dir[data-s="B"]'));
+  check(!q(b, ".fr-panel tr.fr-selrow"), "another direction selected");
+  var bad = document.createElement("div"); bad.className = "protocol-demo"; bad.setAttribute("data-protocol", "tilfa"); bad.setAttribute("data-links", "A-B:x"); document.body.appendChild(bad); ProtoDemo.protocols.tilfa(bad);
+  check(/Links/.test(q(bad, ".rt-err").textContent), "invalid links reported");
+  finish();
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+</script>
+</body></html>
