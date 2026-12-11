@@ -22,6 +22,45 @@ Hub and spoke with Route Targets: the spokes import only the hub's Route Target,
 
    Interactive hub-and-spoke VPN simulation (available in the HTML version).
 
+A CE attached to two PEs: same RD or different RDs
+---------------------------------------------------
+
+A customer site can be **multihomed**: write its attachments in one entry separated by ``|``, each with its own PE, VRF, prefixes and eBGP attributes
+(``CE1: PE1 red 10.1.0.0/24 | PE2 red 10.1.0.0/24 med=10``). The CE is drawn once, with one access link per attachment; **click the CE** to announce or withdraw all its attachments, **click an
+access link** to announce or withdraw only that one (the attachments are called ``CE1@PE1`` and ``CE1@PE2``). A CE with several attachments sends its packets through the one you choose in the table.
+
+The interesting question is what the *other* PEs learn when a **route reflector** (P1 here) is used. P1 is closer to PE1 than to PE2 (IGP costs 1 and 3), PE3 hosts the other site.
+
+* **Same RD on both PEs** (one VRF ``red``): the two PEs export the *same* VPN-IPv4 prefix ``65000:1:10.1.0.0/24``. The route reflector receives two routes for one NLRI, runs its decision process and reflects
+  **only its best one** (the one of PE1). PE3 learns a single path: no backup and no load balancing; when PE1 loses the attachment, PE3 must wait for the withdrawal and the new advertisement through the route reflector.
+  If the second attachment has a worse MED (``med=10``), PE2 even prefers the route of PE1 learned by iBGP to its own eBGP route and **does not advertise its own route at all**: the route reflector never sees it.
+
+.. protodemo:: vpn
+   :links: PE1-P1:1, PE2-P1:3, PE3-P1:1
+   :positions: PE1:100,100; P1:350,180; PE2:100,280; PE3:600,180
+   :pe: PE1, PE2, PE3
+   :rr: P1
+   :vrfs: red: rd=65000:1 rt=65000:1
+   :sites: CE1: PE1 red 10.1.0.0/24 | PE2 red 10.1.0.0/24; CE3: PE3 red 10.3.0.0/24
+
+   Multihomed CE with the same RD on both PEs (available in the HTML version).
+
+* **Different RDs** (two VRFs ``red1`` and ``red2``, same Route Target): the two PEs export two *different* VPN-IPv4 routes (``65000:1:10.1.0.0/24`` and ``65000:11:10.1.0.0/24``). The route reflector
+  reflects both, PE3 imports both (same RT) and its VRF decision process picks one as the best route and keeps the other as a backup, which it can use at once if the best path disappears.
+
+.. protodemo:: vpn
+   :links: PE1-P1:1, PE2-P1:3, PE3-P1:1
+   :positions: PE1:100,100; P1:350,180; PE2:100,280; PE3:600,180
+   :pe: PE1, PE2, PE3
+   :rr: P1
+   :vrfs: red1: rd=65000:1 rt=65000:1; red2: rd=65000:11 rt=65000:1
+   :sites: CE1: PE1 red1 10.1.0.0/24 | PE2 red2 10.1.0.0/24; CE3: PE3 red1 10.3.0.0/24
+
+   Multihomed CE with different RDs (available in the HTML version).
+
+Things to try: announce everything, then open the card of P1 and PE3 and compare the VPN-IPv4 routes they hold for 10.1.0.0/24 in the two examples; withdraw ``CE1@PE1`` (click its access link) and
+look at the messages in the log and at the path of the table.
+
 Full mesh and hub-and-spoke together
 ------------------------------------
 

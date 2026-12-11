@@ -1,0 +1,46 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>srv6-evpn UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="srv6-evpn"></div>
+<div id="b" class="protocol-demo" data-protocol="srv6-evpn" data-steer="PE3=P3" data-mode="red" data-src="H1" data-dst="00:11:22:33:44:03"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/bgp.js"></script>
+<script src="../sphinx_protodemo/static/ibgp.js"></script>
+<script src="../sphinx_protodemo/static/frr.js"></script>
+<script src="../sphinx_protodemo/static/vpn.js"></script>
+<script src="../sphinx_protodemo/static/evpn.js"></script>
+<script src="../sphinx_protodemo/static/srv6.js"></script>
+<script src="../sphinx_protodemo/static/srv6_vpn.js"></script>
+<script src="../sphinx_protodemo/static/srv6_evpn.js"></script>
+<script>
+var out = [], fails = 0;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(r, s) { return r.querySelector(s); }
+function qa(r, s) { return r.querySelectorAll(s); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function chg(el, v) { el.value = v; el.dispatchEvent(new Event("change", { bubbles: true })); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a");
+  check(qa(a, ".ev-node").length === 6 && qa(a, ".ev-host").length === 5 && /flooded/.test(txt(q(a, ".sx-sum"))) && /End\.DT2M/.test(txt(q(a, ".sx-sum"))), "6 routers, 5 hosts, the first frame is flooded (nothing learned)");
+  check(qa(a, ".sx-chip").length >= 2 && qa(a, ".ev-link.sx-used").length >= 2, "paths and chips drawn");
+  click(q(a, ".sx-send"));
+  chg(q(a, ".sx-src"), "H3"); click(q(a, ".sx-send"));
+  chg(q(a, ".sx-src"), "H1"); chg(q(a, ".sx-dst"), "00:11:22:33:44:03");
+  check(/known unicast/.test(txt(q(a, ".sx-sum"))) && /End\.DT2U/.test(txt(a)) && /Delivered to H3/.test(txt(q(a, ".sx-sum"))), "after learning: known unicast, End.DT2U, delivered");
+  chg(q(a, ".sx-dst"), "ff:ff:ff:ff:ff:ff");
+  check(/Delivered to H2, H3|Delivered to H3, H2/.test(txt(q(a, ".sx-sum"))), "broadcast reaches H2 and H3");
+  var cell = qa(a, ".sx-m td[data-m]")[0]; click(cell);
+  check(q(a, ".sx-src").value === cell.getAttribute("data-s"), "a cell of the table selects source and destination");
+  click(q(a, ".sx-send").nextSibling.nextSibling);
+  check(/Type 2/.test(txt(q(a, ".rt-status"))), "every host sends a frame");
+  var b = document.getElementById("b");
+  click(q(b, ".sx-send")); chg(q(b, ".sx-src"), "H3"); click(q(b, ".sx-send")); chg(q(b, ".sx-src"), "H1");
+  check(/H\.Encaps\.Red/.test(txt(b)) && /64 bytes/.test(txt(b)) && /not carried/.test(txt(b)) && /SL=1/.test(txt(q(b, ".sx-chips"))), "reduced SRH with steering through P3");
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); }
+document.getElementById("result").textContent = (fails ? "RESULT: FAILED\n" : "RESULT: ok\n") + out.join("\n");
+});
+</script>
+</body></html>

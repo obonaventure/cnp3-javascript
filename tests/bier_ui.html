@@ -1,0 +1,68 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>bier UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="bier"></div>
+<div id="b" class="protocol-demo" data-protocol="bier" data-bsl="4" data-links="R1-R2:1/9, R2-R3:1" data-pcs="a: R1, b: R3" data-members="239.9.9.9: b" data-bfr-ids="R1:1; R2:2; R3:6"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/mcast.js"></script>
+<script src="../sphinx_protodemo/static/bier.js"></script>
+<script>
+var out = [], fails = 0, done = false;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(root, sel) { return root.querySelector(sel); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
+function node(a, r) { click(q(a, '.bi-node[data-r="' + r + '"]')); }
+function btn(a, i) { return a.querySelectorAll(".rt-buttons button")[i]; }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a");
+  check(a.querySelectorAll(".bi-node").length === 6 && a.querySelectorAll(".bi-pc").length === 4 && a.querySelectorAll(".bi-link").length === 8 && a.querySelectorAll(".bi-card").length === 6, "network drawn");
+  check(/id 1/.test(txt(q(a, '.bi-node[data-r="R1"]'))) && /BIFT of R1 \(BFR-id 1\)/.test(txt(q(a, '.bi-card[data-card="R1"]'))) && /Unicast routing table/.test(txt(q(a, '.bi-card[data-card="R1"]'))), "BFR-id and BIFT shown");
+  check(a.querySelectorAll("input[data-mem]").length === 4 && q(a, 'input[data-mem="pc4|239.1.1.1"]').checked && !q(a, 'input[data-mem="pc1|239.1.1.1"]').checked, "member check boxes");
+  check(a.querySelectorAll(".rt-buttons select").length === 2 && a.querySelectorAll(".bi-msg").length === 0, "selectors, nothing pending");
+  // send
+  click(q(a, '.bi-pc[data-pc="pc1"]'));
+  check(a.querySelectorAll(".bi-msg.bi-native").length === 1 && /sends the multicast packet #1 \(pc1, 239\.1\.1\.1\)/.test(txt(q(a, ".rt-log"))), "M bubble at R1");
+  node(a, "R1");
+  check(a.querySelectorAll(".bi-msg.bi-bier").length === 2 && /0000 0100/.test(txt(q(a, '.bi-node[data-r="R1"]').ownerSVGElement)) && /0010 1000/.test(txt(q(a, ".rt-log"))) && /encapsulates/.test(txt(q(a, ".rt-log"))), "two B bubbles with their BitString");
+  click(btn(a, 0));
+  check(/received 1/.test(txt(q(a, 'input[data-mem="pc2|239.1.1.1"]').parentNode.parentNode)) && /received 1/.test(txt(q(a, 'input[data-mem="pc4|239.1.1.1"]').parentNode.parentNode)) && /Nothing pending/.test(txt(q(a, ".rt-status"))), "pc2, pc3 and pc4 received the packet");
+  // tree
+  var bt = btn(a, 1);
+  check(/Show the BIER tree/.test(bt.textContent) && q(a, ".bi-treeinfo").style.display === "none", "tree controls");
+  click(bt);
+  check(/Hide the BIER tree/.test(bt.textContent) && /union of the unicast shortest paths/.test(txt(q(a, ".bi-treeinfo"))) && a.querySelectorAll(".bi-arrow.bi-tree").length === 7, "tree: 7 arrows");
+  click(bt);
+  // members change
+  var cb = q(a, 'input[data-mem="pc4|239.1.1.1"]'); cb.checked = false; cb.dispatchEvent(new Event("change", { bubbles: true }));
+  check(/pc4 leaves the group 239\.1\.1\.1/.test(txt(q(a, ".rt-log"))), "leave logged");
+  click(q(a, '.bi-pc[data-pc="pc1"]')); click(btn(a, 0));
+  check(/received 1/.test(txt(q(a, 'input[data-mem="pc4|239.1.1.1"]').parentNode.parentNode)) && /received 2/.test(txt(q(a, 'input[data-mem="pc3|239.1.1.1"]').parentNode.parentNode)), "pc4 no longer receives, pc3 does");
+  // link failure
+  click(q(a, '.bi-link[data-e="R1-R2"]'));
+  check(q(a, ".rt-linkedit.rt-open") && /Link R1–R2/.test(txt(q(a, ".rt-linkedit"))), "link panel");
+  click(q(a, ".rt-lfail"));
+  check(q(a, '.bi-link[data-e="R1-R2"]').classList.contains("bi-dead") && /rebuilds its BIFT/.test(txt(q(a, ".rt-log"))), "link failure");
+  click(q(a, ".rt-lrestore")); click(q(a, ".rt-lclose"));
+  click(btn(a, 2));
+  check(a.querySelectorAll(".bi-msg").length === 0 && /\(received/.test(txt(a)) === false, "reset");
+  // second instance: BSL 4, ids, asymmetric link, two sets
+  var b = document.getElementById("b");
+  check(b.querySelectorAll(".bi-link .bi-la").length === 2 && /SI/.test(txt(q(b, '.bi-card[data-card="R1"]'))) && /id 6/.test(txt(q(b, '.bi-node[data-r="R3"]'))), "asymmetric link, SI column, id 6");
+  click(q(b, '.bi-pc[data-pc="a"]')); node(b, "R1");
+  check(/SI1/.test(txt(q(b, '.bi-node[data-r="R1"]').ownerSVGElement)) && /0010 ?SI1|0010/.test(txt(b)), "BitString of 4 bits in set 1");
+  click(btn(b, 0));
+  check(/received 1/.test(txt(b)), "delivery with the second set");
+  function bad(attrs) { var d = document.createElement("div"); d.className = "protocol-demo"; Object.keys(attrs).forEach(function (k) { d.setAttribute("data-" + k, attrs[k]); }); document.body.appendChild(d); ProtoDemo.bierMount(d); return txt(q(d, ".rt-err")); }
+  check(/BitString length/.test(bad({ bsl: "7" })), "bad BSL rejected");
+  check(/Members/.test(bad({ members: "10.0.0.1: pc1" })) && /Members/.test(bad({ members: "239.1.1.1: zz" })), "bad members rejected");
+  check(/BFR-ids/.test(bad({ "bfr-ids": "R1:1; R2:1" })), "bad ids rejected");
+  check(/must be connected/.test(bad({ links: "R1-R2, R3-R4", pcs: "a: R1", members: "239.1.1.1:" })), "disconnected rejected");
+  finish();
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
+});
+</script>
+</body></html>

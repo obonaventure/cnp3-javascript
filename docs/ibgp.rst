@@ -1,5 +1,5 @@
-iBGP: border routers, the IGP and the decision process
-======================================================
+BGP traffic engineering: border routers, the IGP and the decision process
+=======================================================================
 
 The routers of one AS. Three border routers learn the same prefix from external neighbours (the boxes: AS path, MED, LOCAL_PREF). Click a border router to make it
 receive its route, then follow the iBGP messages (green curved arrows are the sessions) and compare the BGP table of each router with its IGP routing table.
@@ -40,6 +40,32 @@ the prefix bounce between X and Y (click both border routers, then *Show the pat
    :delay: 400
 
    Interactive iBGP simulation of a forwarding loop (available in the HTML version).
+
+More specific prefixes
+----------------------
+
+The routes of ``:external:`` can carry a prefix (``R1: 10.0.0.0/9 100 900``), and the same border router can announce several prefixes. The prefixes are independent in BGP
+(one set of tables per prefix) but a packet is forwarded with the *longest prefix match*: each router uses the most specific prefix that contains the destination and for which it has
+a route. Here R3 announces 10.0.0.0/8 and R1 announces 10.0.0.0/9: click the border routers (or *Every border router receives its route*), then send packets from any router with the box above the network
+(10.0.0.1 is in the /9 and in the /8, 10.255.255.254 only in the /8), or use *Show the paths to the destination* for all the routers at once.
+
+.. protodemo:: ibgp
+   :external: R3: 10.0.0.0/8 200 900; R1: 10.0.0.0/9 100 900
+   :delay: 300
+
+   Interactive iBGP simulation with a /8 and a more specific /9 (available in the HTML version).
+
+The more specific route must be known by the routers on the path. Here R2 only learns the /8 of R4 and sends the packets for 10.0.0.1 to R3, which knows the /9 of R1 and sends them back
+to R2: a forwarding loop, although every router has a route.
+
+.. protodemo:: ibgp
+   :links: R1-R2:1, R2-R3:1, R3-R4:1
+   :positions: R1:80,180; R2:260,180; R3:440,180; R4:620,180
+   :sessions: R1~R3, R3~R4, R2~R4
+   :external: R1: 10.0.0.0/9 100 900; R4: 10.0.0.0/8 100 900
+   :delay: 300
+
+   Interactive iBGP simulation of a loop with a more specific prefix (available in the HTML version).
 
 MED oscillation
 ---------------

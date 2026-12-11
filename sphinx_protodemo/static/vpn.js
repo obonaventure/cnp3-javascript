@@ -74,42 +74,89 @@
     return { vrfs: vrfs, order: order, errors: errors };
   }
 
+  /** an IPv4 or IPv6 address: {v: 4 | 6, b: [bytes]} or null ("2001:db8::1" with "::" compression; no embedded IPv4) */
+  function parseAddr(a) {
+    a = String(a);
+    var m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(a);
+    if (m) { var b4 = [+m[1], +m[2], +m[3], +m[4]]; return b4.every(function (x) { return x <= 255; }) ? { v: 4, b: b4 } : null; }
+    if (!/^[0-9a-fA-F:]+$/.test(a) || a.indexOf(":::") >= 0 || a.split("::").length > 2) return null;
+    var halves = a.split("::"), head = halves[0] ? halves[0].split(":") : [], tail = halves.length > 1 && halves[1] ? halves[1].split(":") : [];
+    if (halves.length === 1 && head.length !== 8) return null;
+    if (halves.length > 1 && head.length + tail.length > 7) return null;
+    var groups = head.concat(halves.length > 1 ? new Array(8 - head.length - tail.length).fill("0") : [], tail), b = [];
+    for (var k = 0; k < groups.length; k++) { if (!/^[0-9a-fA-F]{1,4}$/.test(groups[k])) return null; var x = parseInt(groups[k], 16); b.push(x >> 8, x & 255); }
+    return b.length === 16 ? { v: 6, b: b } : null;
+  }
+  function fmtAddr(x) {
+    if (x.v === 4) return x.b.join(".");
+    var g = [], best = -1, bestLen = 0, cur = -1, len = 0, k;
+    for (k = 0; k < 8; k++) g.push((x.b[2 * k] * 256 + x.b[2 * k + 1]).toString(16));
+    for (k = 0; k < 8; k++) { if (g[k] === "0") { if (cur < 0) { cur = k; len = 0; } len++; if (len > bestLen) { best = cur; bestLen = len; } } else cur = -1; }
+    if (bestLen < 2) return g.join(":");
+    return g.slice(0, best).join(":") + "::" + g.slice(best + bestLen).join(":");
+  }
+  function validAddr(a) { return !!parseAddr(a); }
   function validPrefix(p) {
-    var m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)\/(\d+)$/.exec(p);
-    return !!m && [m[1], m[2], m[3], m[4]].every(function (x) { return +x <= 255; }) && +m[5] <= 32;
+    var m = /^([^\/]+)\/(\d+)$/.exec(p), a = m && parseAddr(m[1]);
+    return !!a && +m[2] <= (a.v === 4 ? 32 : 128);
   }
   function ip2n(a) { var p = a.split(".").map(Number); return ((p[0] * 256 + p[1]) * 256 + p[2]) * 256 + p[3]; }
-  function n2ip(n) { return [Math.floor(n / 16777216) % 256, Math.floor(n / 65536) % 256, Math.floor(n / 256) % 256, n % 256].join("."); }
-  /** true if the address a is inside the prefix p ("10.1.0.0/24") */
-  function inPrefix(a, p) {
-    var parts = p.split("/"), len = +parts[1], size = Math.pow(2, 32 - len), net = Math.floor(ip2n(parts[0]) / size) * size;
-    return Math.floor(ip2n(a) / size) * size === net;
+  /** -1, 0, 1: IPv4 before IPv6, then by address */
+  function addrCmp(x, y) {
+    var a = parseAddr(x), b = parseAddr(y);
+    if (a.v !== b.v) return a.v - b.v;
+    for (var k = 0; k < a.b.length; k++) if (a.b[k] !== b.b[k]) return a.b[k] - b.b[k];
+    return 0;
   }
-  /** an address used to test a prefix: the first host (network + 1) unless the prefix is a /31 or a /32 */
-  function sampleAddr(p) { var parts = p.split("/"), n = ip2n(parts[0]); return +parts[1] <= 30 ? n2ip(n + 1) : parts[0]; }
+  function masked(a, len) { return a.b.map(function (x, k) { var bits = Math.max(0, Math.min(8, len - 8 * k)); return x & (255 << (8 - bits) & 255); }); }
+  /** true if the address a is inside the prefix p ("10.1.0.0/24", "2001:db8:1::/48"); an address of the other family never matches */
+  function inPrefix(a, p) {
+    var parts = p.split("/"), x = parseAddr(a), y = parseAddr(parts[0]);
+    if (!x || !y || x.v !== y.v) return false;
+    var m = masked(x, +parts[1]), n = masked(y, +parts[1]);
+    return m.every(function (v, k) { return v === n[k]; });
+  }
+  /** an address used to test a prefix: the first host (network + 1) unless the prefix is a /31, a /32 (IPv6: /127, /128) */
+  function sampleAddr(p) {
+    var parts = p.split("/"), a = parseAddr(parts[0]), len = +parts[1], max = a.v === 4 ? 32 : 128;
+    if (len > max - 2) return fmtAddr(a);
+    var b = masked(a, len), k = b.length - 1;
+    while (k >= 0 && ++b[k] === 256) { b[k] = 0; k--; }
+    return fmtAddr({ v: a.v, b: b });
+  }
+  /** 4 or 6 */
+  function family(a) { var x = parseAddr(a.split("/")[0]); return x ? x.v : 0; }
 
   /**
-   * "CE1: PE1 red 10.1.0.0/24 10.9.0.0/16 as=65001 med=5 lp=100; CE2: ..." -> {sites: [{ce, pe, vrf, prefixes, as, med, lp}], errors}
+   * "CE1: PE1 red 10.1.0.0/24 10.9.0.0/16 as=65001 med=5 lp=100; CE2: ..." -> {sites: [{ce, id, att, pe, vrf, prefixes, as, med, lp}], errors}
+   * A CE can be attached to several PEs (multihoming): "CE1: PE1 red 10.1.0.0/24 | PE2 red2 10.1.0.0/24 med=10" (one attachment per "|", each one with its own VRF, prefixes, med, lp).
+   * One entry of `sites` per attachment: ce = name of the customer device, id = key of the attachment (= ce if it has a single attachment, "ce@pe" otherwise), att = number of attachments of the CE.
    */
   function parseSites(text, vrfs, pes) {
-    var sites = [], errors = [], seen = {};
+    var sites = [], errors = [], seen = {}, nces = 0;
     String(text || "").split(/[;\n]+/).forEach(function (item) {
       item = item.trim(); if (!item) return;
       var m = /^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$/.exec(item);
       if (!m) { errors.push("Sites: expected 'CE1: PE1 red 10.1.0.0/24', got '" + item + "'"); return; }
-      var toks = m[2].split(/\s+/).filter(Boolean), s = { ce: m[1], pe: toks[0], vrf: toks[1], prefixes: [], as: 65001 + sites.length, med: 0, lp: 100 }, ok = true;
-      if (seen[s.ce]) { errors.push("Sites: " + s.ce + " appears twice"); return; }
-      if (pes.indexOf(s.pe) < 0) { errors.push("Sites: " + s.ce + " is attached to '" + s.pe + "', which is not a PE router"); return; }
-      if (!vrfs[s.vrf]) { errors.push("Sites: " + s.ce + " uses the unknown VRF '" + s.vrf + "'"); return; }
-      toks.slice(2).forEach(function (tok) {
-        var kv = /^(as|med|lp)=(\d+)$/.exec(tok);
-        if (kv) { s[kv[1]] = parseInt(kv[2], 10); return; }
-        if (validPrefix(tok)) { if (s.prefixes.indexOf(tok) < 0) s.prefixes.push(tok); return; }
-        errors.push("Sites: cannot read '" + tok + "' in '" + item + "' (an IPv4 prefix, as=, med=, lp=)"); ok = false;
+      var ce = m[1], atts = m[2].split("|"), mine = [], ok = true, defAs = 65001 + nces;
+      if (seen[ce]) { errors.push("Sites: " + ce + " appears twice"); return; }
+      atts.forEach(function (a) {
+        var toks = a.split(/\s+/).filter(Boolean), s = { ce: ce, id: ce, att: atts.length, pe: toks[0], vrf: toks[1], prefixes: [], as: defAs, med: 0, lp: 100 };
+        if (pes.indexOf(s.pe) < 0) { errors.push("Sites: " + ce + " is attached to '" + s.pe + "', which is not a PE router"); ok = false; return; }
+        if (!vrfs[s.vrf]) { errors.push("Sites: " + ce + " uses the unknown VRF '" + s.vrf + "'"); ok = false; return; }
+        if (mine.some(function (x) { return x.pe === s.pe; })) { errors.push("Sites: " + ce + " is attached twice to " + s.pe); ok = false; return; }
+        toks.slice(2).forEach(function (tok) {
+          var kv = /^(as|med|lp)=(\d+)$/.exec(tok);
+          if (kv) { s[kv[1]] = parseInt(kv[2], 10); return; }
+          if (validPrefix(tok)) { if (s.prefixes.indexOf(tok) < 0) s.prefixes.push(tok); return; }
+          errors.push("Sites: cannot read '" + tok + "' in '" + item + "' (an IPv4 or IPv6 prefix, as=, med=, lp=)"); ok = false;
+        });
+        if (!s.prefixes.length) { errors.push("Sites: " + ce + " has no prefix" + (atts.length > 1 ? " on its attachment to " + s.pe : "")); ok = false; return; }
+        if (atts.length > 1) s.id = ce + "@" + s.pe;
+        mine.push(s);
       });
       if (!ok) return;
-      if (!s.prefixes.length) { errors.push("Sites: " + s.ce + " has no prefix"); return; }
-      seen[s.ce] = 1; sites.push(s);
+      seen[ce] = 1; nces++; mine.forEach(function (x) { sites.push(x); });
     });
     if (!sites.length && !errors.length) errors.push("Sites: give at least one customer site");
     return { sites: sites, errors: errors };
@@ -148,12 +195,12 @@
     v.base = I.makeSim(cloneNet(net), [], cloneSessions(cfg.sessions), { nhs: true });
     var byKey = {};
     cfg.sites.forEach(function (s) {
-      v.on[s.ce] = false;
+      v.on[s.id] = false;
       s.prefixes.forEach(function (p) {
         var vrf = cfg.vrfs[s.vrf], key = vrf.rd + ":" + p;
         var n = byKey[key];
         if (!n) { n = byKey[key] = { key: key, rd: vrf.rd, prefix: p, sim: null, origins: [] }; v.nlris.push(n); }
-        if (n.origins.some(function (o) { return o.pe === s.pe; })) { v.errors.push("The sites " + n.origins.filter(function (o) { return o.pe === s.pe; })[0].site.ce + " and " + s.ce + " both give " + p + " to " + s.pe + " with the RD " + vrf.rd + ": not supported (use different RDs)"); return; }
+        if (n.origins.some(function (o) { return o.pe === s.pe; })) { v.errors.push("The sites " + n.origins.filter(function (o) { return o.pe === s.pe; })[0].site.id + " and " + s.id + " both give " + p + " to " + s.pe + " with the RD " + vrf.rd + ": not supported (use different RDs)"); return; }
         n.origins.push({ site: s, pe: s.pe, vrf: s.vrf });
       });
     });
@@ -222,10 +269,10 @@
   }
 
   /** a CE starts (on = true) or stops advertising its prefixes to its PE: [{nlri, evt, run}] */
-  function originate(vpn, ce, on) {
-    var site = vpn.sites.filter(function (s) { return s.ce === ce; })[0], out = [];
-    if (!site || vpn.on[ce] === on) return null;
-    vpn.on[ce] = on;
+  function originate(vpn, id, on) {
+    var site = vpn.sites.filter(function (s) { return s.id === id; })[0], out = [];
+    if (!site || vpn.on[id] === on) return null;
+    vpn.on[id] = on;
     vpn.nlris.forEach(function (n) {
       if (!n.origins.some(function (o) { return o.site === site; })) return;
       var o = originAt(n, site.pe);
@@ -241,8 +288,8 @@
     var cands = {};   // prefix -> [candidate]
     function add(prefix, c) { (cands[prefix] = cands[prefix] || []).push(c); }
     vpn.sites.forEach(function (s) {
-      if (s.pe !== pe || s.vrf !== vrf || !vpn.on[s.ce]) return;
-      s.prefixes.forEach(function (p) { add(p, { prefix: p, kind: "CE", ce: s.ce, egress: pe, label: null, nlri: vpn.vrfs[vrf].rd + ":" + p, rts: [], lp: s.lp, path: [s.as], med: s.med, origin: 0, ibgp: false, igp: 0, rid: pe, ok: true }); });
+      if (s.pe !== pe || s.vrf !== vrf || !vpn.on[s.id]) return;
+      s.prefixes.forEach(function (p) { add(p, { prefix: p, kind: "CE", ce: s.ce, cid: s.id, egress: pe, label: null, nlri: vpn.vrfs[vrf].rd + ":" + p, rts: [], lp: s.lp, path: [s.as], med: s.med, origin: 0, ibgp: false, igp: 0, rid: pe, ok: true }); });
     });
     vpn.nlris.forEach(function (n) {
       var b = n.sim.rib[pe] && n.sim.rib[pe].best;
@@ -250,7 +297,7 @@
       var egress = b.ext ? pe : b.egress, o = originAt(n, egress);
       if (!o || !vpn.vrfs[vrf].imp.some(function (x) { return vpn.vrfs[o.vrf].exp.indexOf(x) >= 0; })) return;
       if (b.ext && o.vrf === vrf) return;   // the CE route of this very VRF is already there
-      add(n.prefix, { prefix: n.prefix, kind: b.ext ? "local VRF" : "BGP", ce: b.ext ? o.site.ce : null, egress: egress, label: b.ext ? null : vpnLabel(vpn, egress, o.vrf), nlri: n.key, rts: rtsOf(vpn, n, egress), lp: b.lp, path: b.path.slice(), med: b.med, origin: b.origin, ibgp: !b.ext, igp: b.ext ? 0 : b.igp, rid: b.ext ? pe : (b.rid || egress), ok: true, originVrf: o.vrf });
+      add(n.prefix, { prefix: n.prefix, kind: b.ext ? "local VRF" : "BGP", ce: b.ext ? o.site.ce : null, cid: b.ext ? o.site.id : null, egress: egress, label: b.ext ? null : vpnLabel(vpn, egress, o.vrf), nlri: n.key, rts: rtsOf(vpn, n, egress), lp: b.lp, path: b.path.slice(), med: b.med, origin: b.origin, ibgp: !b.ext, igp: b.ext ? 0 : b.igp, rid: b.ext ? pe : (b.rid || egress), ok: true, originVrf: o.vrf });
     });
     var out = [];
     Object.keys(cands).sort().forEach(function (p) {
@@ -272,14 +319,21 @@
    * {status: "delivered" | "dropped", ce (destination), ingress, egress, vrf, nodes (CE, PE, P, ..., PE, CE), hops: [{from, to, stack}], label, why}
    * stack: the labels on the link, top first: [Node-SID label of the egress PE for the receiving router, VPN label]; the penultimate hop pops the transport label
    */
+  /** the attachment of a CE: by id ("CE1@PE2"), or by name (a multihomed CE sends through its first attachment that is up) */
+  function siteOf(vpn, name) {
+    var byId = vpn.sites.filter(function (x) { return x.id === name; })[0];
+    if (byId) return byId;
+    var all = vpn.sites.filter(function (x) { return x.ce === name; });
+    return all.filter(function (x) { return vpn.on[x.id]; })[0] || all[0] || null;
+  }
   function trace(vpn, ceName, addr) {
-    var s = vpn.sites.filter(function (x) { return x.ce === ceName; })[0];
-    var r = { status: "dropped", ce: null, ingress: s.pe, egress: null, vrf: s.vrf, nodes: [ceName, s.pe], hops: [], label: null, why: "" };
+    var s = siteOf(vpn, ceName);
+    var r = { status: "dropped", ce: null, cid: null, ingress: s.pe, egress: null, vrf: s.vrf, nodes: [s.id, s.pe], hops: [], label: null, why: "" };
     var tab = vrfTable(vpn, s.pe, s.vrf), e = lookup(tab, addr);
     if (!e) { r.why = "no route to " + addr + " in the VRF " + s.vrf + " of " + s.pe + " (the traffic of a VPN stays inside its VPN)"; return r; }
     r.prefix = e.prefix;
-    if (e.kind === "CE") { r.status = "delivered"; r.ce = e.ce; r.egress = s.pe; r.nodes.push(e.ce); r.why = "local site"; return r; }
-    if (e.kind === "local VRF") { r.status = "delivered"; r.ce = e.ce; r.egress = s.pe; r.nodes.push(e.ce); r.why = "route leaked from the VRF " + e.originVrf + " of the same PE (Route Target)"; return r; }
+    if (e.kind === "CE") { r.status = "delivered"; r.ce = e.ce; r.cid = e.cid; r.egress = s.pe; r.nodes.push(e.cid); r.why = "local site"; return r; }
+    if (e.kind === "local VRF") { r.status = "delivered"; r.ce = e.ce; r.cid = e.cid; r.egress = s.pe; r.nodes.push(e.cid); r.why = "route leaked from the VRF " + e.originVrf + " of the same PE (Route Target)"; return r; }
     var eg = e.egress, label = e.label, x = s.pe, guard = 0;
     r.egress = eg; r.label = label;
     while (x !== eg && guard++ <= vpn.net.routers.length) {
@@ -293,7 +347,7 @@
     // the egress PE: the VPN label selects the VRF
     var tab2 = vrfTable(vpn, eg, e.originVrf), e2 = lookup(tab2, addr);
     if (!e2 || e2.kind !== "CE") { r.why = "at " + eg + " the VRF " + e.originVrf + " has no route to " + addr + " (the CE stopped advertising it)"; return r; }
-    r.status = "delivered"; r.ce = e2.ce; r.nodes.push(e2.ce); r.why = "";
+    r.status = "delivered"; r.ce = e2.ce; r.cid = e2.cid; r.nodes.push(e2.cid); r.why = "";
     return r;
   }
 
@@ -301,11 +355,11 @@
   function matrix(vpn) {
     var prefixes = [];
     vpn.sites.forEach(function (s) { s.prefixes.forEach(function (p) { if (prefixes.indexOf(p) < 0) prefixes.push(p); }); });
-    prefixes.sort(function (a, b) { return ip2n(a.split("/")[0]) - ip2n(b.split("/")[0]) || (+a.split("/")[1] - +b.split("/")[1]); });
+    prefixes.sort(function (a, b) { return addrCmp(a.split("/")[0], b.split("/")[0]) || (+a.split("/")[1] - +b.split("/")[1]); });
     var rows = vpn.sites.map(function (s) {
       var res = {};
-      prefixes.forEach(function (p) { res[p] = trace(vpn, s.ce, sampleAddr(p)); });
-      return { ce: s.ce, site: s, results: res };
+      prefixes.forEach(function (p) { res[p] = trace(vpn, s.id, sampleAddr(p)); });
+      return { ce: s.id, site: s, results: res };
     });
     return { prefixes: prefixes, rows: rows };
   }
@@ -341,9 +395,10 @@
 
   ProtoDemo.vpn = {
     DEFAULT_LINKS: DEFAULT_LINKS, DEFAULT_POSITIONS: DEFAULT_POSITIONS, DEFAULT_PE: DEFAULT_PE, DEFAULT_VRFS: DEFAULT_VRFS, DEFAULT_SITES: DEFAULT_SITES, COLORS: COLORS,
-    parseList: parseList, parseVrfs: parseVrfs, parseSites: parseSites, buildSessions: buildSessions, validPrefix: validPrefix, inPrefix: inPrefix, sampleAddr: sampleAddr, ip2n: ip2n,
+    parseList: parseList, parseVrfs: parseVrfs, parseSites: parseSites, buildSessions: buildSessions, validPrefix: validPrefix, inPrefix: inPrefix, sampleAddr: sampleAddr, ip2n: ip2n, parseAddr: parseAddr, fmtAddr: fmtAddr, validAddr: validAddr, addrCmp: addrCmp, family: family,
     makeVpn: makeVpn, vrfsAt: vrfsAt, rtsOf: rtsOf, importers: importers, accepts: accepts, vpnLabel: vpnLabel, srLabel: srLabel, srgbStart: srgbStart, parseSrgb: parseSrgb, deliver: deliver, run: run, originate: originate,
-    vrfTable: vrfTable, lookup: lookup, trace: trace, matrix: matrix, labelTable: labelTable, setLinkUp: setLinkUp, setIgpCost: setIgpCost
+    vrfTable: vrfTable, lookup: lookup, trace: trace, matrix: matrix, labelTable: labelTable, setLinkUp: setLinkUp, setIgpCost: setIgpCost,
+    siteOf: siteOf, originAt: originAt, svgOf: svgOf, cePositions: cePositions, injectCss: injectCss
   };
 
   // ------------------------------------------------------------------ the page
@@ -351,7 +406,7 @@
   var CSS = [
     ".vp-link{cursor:pointer}.vp-link .rt-vis{stroke:var(--rt-link);stroke-width:4}.vp-link .rt-hit{stroke:transparent;stroke-width:14}.vp-link.vp-sel .rt-vis{stroke-width:7}.vp-link.vp-dead .rt-vis{stroke:var(--rt-news);stroke-dasharray:7 6}.vp-link.vp-path .rt-vis{stroke:var(--rt-msg);stroke-width:7}",
     ".vp-link .rt-cbg{fill:var(--vp-bg,#fff);stroke:var(--rt-link)}.vp-link .rt-cost{font-size:13px;fill:currentColor}.rt{--vp-bg:#fff;--vp-amber:#bf8700}@media (prefers-color-scheme:dark){.rt{--vp-bg:#222;--vp-amber:#e3b341}}",
-    ".vp-acc{stroke-width:3;stroke-dasharray:2 3;opacity:.8}.vp-acc.vp-path{stroke-dasharray:none;stroke-width:5;opacity:1}",
+    ".vp-acchit{stroke:transparent;stroke-width:14;cursor:pointer}.vp-acc{stroke-width:3;stroke-dasharray:2 3;opacity:.8}.vp-acc.vp-off{opacity:.3}.vp-accg:hover .vp-acc{stroke-width:5}.vp-acc.vp-path{stroke-dasharray:none;stroke-width:5;opacity:1}",
     ".vp-sess{fill:none;stroke:var(--rt-up);stroke-width:2.5;opacity:.85}.vp-sessg.vp-down .vp-sess{stroke:var(--rt-news);stroke-dasharray:5 5}.vp-hide .vp-sessg{display:none}.vp-hit{fill:none;stroke:transparent;stroke-width:12;cursor:pointer}",
     ".vp-node .rt-circ{fill:var(--vp-bg);stroke:var(--rt-link);stroke-width:3}.vp-node.vp-pe .rt-circ{stroke-width:6}.vp-node .rt-name{font-weight:700;fill:currentColor;font-size:14px}.vp-tag{font-size:11px;fill:currentColor;opacity:.75}.vp-node.vp-end .rt-circ{stroke:var(--rt-msg)}",
     ".vp-ce{cursor:pointer}.vp-ce rect{fill:var(--vp-bg);stroke-width:4}.vp-ce.vp-on rect{fill-opacity:1}.vp-ce text{fill:currentColor;font-size:11px}.vp-ce .vp-cename{font-weight:700;font-size:13px}.vp-ce:not(.vp-on) rect{stroke-dasharray:4 3;opacity:.7}",
@@ -375,6 +430,7 @@
     { key: "vrfs", label: "VRFs: red: rd=65000:1 rt=65000:1; blue: rd=65000:2 import=65000:2 export=65000:2 (rt= sets import and export; several RTs with +)", attr: "vrfs", def: DEFAULT_VRFS, text: 1, wide: 1 },
     { key: "sites", label: "Customer sites: CE1: PE1 red 10.1.0.0/24 10.9.0.0/16 as=65001 med=0 lp=100; CE2: …", attr: "sites", def: DEFAULT_SITES, text: 1, wide: 1 }
   ];
+  ProtoDemo.vpn.FIELDS = FIELDS;
   function curve(net, a, b) {
     if (a > b) { var t = a; a = b; b = t; }
     var p = net.pos[a], q = net.pos[b], dx = q.x - p.x, dy = q.y - p.y, len = Math.sqrt(dx * dx + dy * dy) || 1, bulge = Math.min(55, 0.2 * len + 10);
@@ -386,15 +442,22 @@
   function cePositions(net, sites, given) {
     var pos = {}, cx = 0, cy = 0;
     net.routers.forEach(function (r) { cx += net.pos[r].x; cy += net.pos[r].y; }); cx /= net.routers.length; cy /= net.routers.length;
-    var by = {};
-    sites.forEach(function (s) { (by[s.pe] = by[s.pe] || []).push(s.ce); });
+    var by = {}, multi = {};
+    sites.forEach(function (s) { if (s.att > 1) (multi[s.ce] = multi[s.ce] || []).push(s.pe); else (by[s.pe] = by[s.pe] || []).push(s.ce); });
+    function clamp(x, y) { return { x: Math.max(30, Math.min(670, Math.round(x))), y: Math.max(35, Math.min(325, Math.round(y))) }; }
     Object.keys(by).forEach(function (pe) {
       var p = net.pos[pe], dx = p.x - cx, dy = p.y - cy, len = Math.sqrt(dx * dx + dy * dy) || 1, ux = dx / len, uy = dy / len, n = by[pe].length;
       by[pe].forEach(function (ce, k) {
         if (given[ce]) { pos[ce] = given[ce]; return; }
-        var off = (k - (n - 1) / 2) * 62, x = p.x + ux * 85 - uy * off, y = p.y + uy * 85 + ux * off;
-        pos[ce] = { x: Math.max(30, Math.min(670, Math.round(x))), y: Math.max(35, Math.min(325, Math.round(y))) };
+        var off = (k - (n - 1) / 2) * 62;
+        pos[ce] = clamp(p.x + ux * 85 - uy * off, p.y + uy * 85 + ux * off);
       });
+    });
+    Object.keys(multi).forEach(function (ce) {   // a multihomed CE: beyond the middle of its PEs, away from the centre of the network
+      if (given[ce]) { pos[ce] = given[ce]; return; }
+      var px = 0, py = 0; multi[ce].forEach(function (pe) { px += net.pos[pe].x; py += net.pos[pe].y; }); px /= multi[ce].length; py /= multi[ce].length;
+      var dx = px - cx, dy = py - cy, len = Math.sqrt(dx * dx + dy * dy) || 1;
+      pos[ce] = clamp(px + dx / len * 80, py + dy / len * 80);
     });
     return pos;
   }
@@ -414,7 +477,7 @@
     });
     vpn.sites.forEach(function (s) {
       var p = net.pos[s.pe], q = cep[s.ce];
-      o.push('<line class="vp-acc" data-acc="' + esc(s.ce) + '" x1="' + p.x + '" y1="' + p.y + '" x2="' + q.x + '" y2="' + q.y + '" stroke="' + vpn.vrfs[s.vrf].color + '"/>');
+      o.push('<g class="vp-accg" data-att="' + esc(s.id) + '"><line class="vp-acchit" x1="' + p.x + '" y1="' + p.y + '" x2="' + q.x + '" y2="' + q.y + '"/><line class="vp-acc" data-acc="' + esc(s.id) + '" x1="' + p.x + '" y1="' + p.y + '" x2="' + q.x + '" y2="' + q.y + '" stroke="' + vpn.vrfs[s.vrf].color + '"/></g>');
     });
     net.routers.forEach(function (r) {
       var p = net.pos[r], isPE = vpn.pes.indexOf(r) >= 0, isRR = vpn.rrs.indexOf(r) >= 0, vs = vrfsAt(vpn, r);
@@ -423,6 +486,7 @@
         vs.map(function (vn, k) { return '<rect x="' + (p.x - vs.length * 7 + k * 14) + '" y="' + (p.y + RADIUS + 3) + '" width="12" height="7" fill="' + vpn.vrfs[vn].color + '"/>'; }).join("") + "</g>");
     });
     vpn.sites.forEach(function (s) {
+      if (s.id !== vpn.sites.filter(function (x) { return x.ce === s.ce; })[0].id) return;   // one box per CE, even if it has several attachments
       var q = cep[s.ce], c = vpn.vrfs[s.vrf].color;
       o.push('<g class="vp-ce" data-ce="' + esc(s.ce) + '" tabindex="0" role="button" aria-label="Customer site ' + esc(s.ce) + ': advertise or withdraw its prefixes"><rect x="' + (q.x - 27) + '" y="' + (q.y - 16) + '" width="54" height="32" rx="4" stroke="' + c + '"/><text class="vp-cename" x="' + q.x + '" y="' + (q.y - 2) + '" text-anchor="middle">' + esc(s.ce) + "</text>" +
         '<text x="' + q.x + '" y="' + (q.y + 11) + '" text-anchor="middle">' + esc(s.prefixes[0]) + (s.prefixes.length > 1 ? " +" + (s.prefixes.length - 1) : "") + "</text></g>");
@@ -458,7 +522,7 @@
     var hint = document.createElement("div"); hint.className = "rt-small";
     hint.innerHTML = "A BGP/MPLS VPN (RFC 4364). Each colour is a VRF. <b>Click a customer site (CE)</b> to make it advertise its prefixes to its PE (click again to withdraw). The PE exports them as <b>VPN-IPv4 routes</b> (RD:prefix, Route Targets, VPN label, next hop = the PE) over iBGP; " +
       "a PE keeps a route only if one of its VRFs <b>imports</b> one of its Route Targets. The P routers run no BGP: they forward the packets on the Node-SID label of the egress PE (Segment Routing, no LDP). The table shows what each site reaches when it sends a packet to the first address of each prefix; <b>click a cell</b> to see the path and the labels. " +
-      "<b>Click a provider link</b> to change its cost or fail it, <b>click an iBGP session</b> to fail it.";
+      "<b>Click a provider link</b> to change its cost or fail it, <b>click an iBGP session</b> to fail it. A CE attached to two PEs (<code>CE1: PE1 red … | PE2 red2 …</code>) is drawn once: click the CE for all its attachments, an access link for one.";
     var err = document.createElement("div"); err.className = "rt-err";
     var netDiv = document.createElement("div"), status = document.createElement("div"); status.className = "rt-status";
     var panel = document.createElement("div"); panel.className = "rt-linkedit";
@@ -469,7 +533,7 @@
 
     var vpn = null, cep = null, selLink = null, selSess = null, selCell = null;
     function log(h) { var d = document.createElement("div"); d.className = "rt-entry"; d.innerHTML = h; logDiv.appendChild(d); logDiv.scrollTop = logDiv.scrollHeight; }
-    function ceTitle(s) { return dot(vpn, s.vrf) + "<b>" + esc(s.ce) + "</b>"; }
+    function ceTitle(s) { return dot(vpn, s.vrf) + "<b>" + esc(s.id) + "</b>"; }
 
     function runLog(runs) {   // log the messages of the NLRI instances
       var h = [];
@@ -507,7 +571,7 @@
     }
     function detailHtml() {
       if (!selCell) return null;
-      var site = vpn.sites.filter(function (s) { return s.ce === selCell.ce; })[0], addr = sampleAddr(selCell.prefix), t = trace(vpn, selCell.ce, addr), o = [];
+      var site = vpn.sites.filter(function (s) { return s.id === selCell.ce; })[0], addr = sampleAddr(selCell.prefix), t = trace(vpn, selCell.ce, addr), o = [];
       o.push("<div><b>" + esc(selCell.ce) + " → " + esc(addr) + "</b> (VRF " + dot(vpn, site.vrf) + esc(site.vrf) + " of " + esc(site.pe) + "): " + (t.status === "delivered" ? "<span class='vp-ok'>delivered to " + esc(t.ce) + "</span>" : "<span class='vp-no'>dropped</span>: " + esc(t.why)) + "</div>");
       var tab = vrfTable(vpn, site.pe, site.vrf), e = lookup(tab, addr);
       if (e) o.push("<div>The VRF " + esc(site.vrf) + " of " + esc(site.pe) + " matches <b>" + esc(e.prefix) + "</b> (" + (e.kind === "CE" ? "the site " + esc(e.ce) + " is attached here" : e.kind === "local VRF" ? "leaked from another VRF of the same PE" : "VPN-IPv4 route " + esc(e.nlri) + ", egress <b>" + esc(e.egress) + "</b>, VPN label " + lbl(e.label)) + ").</div>");
@@ -567,14 +631,14 @@
         g.classList.toggle("vp-sel", i === selLink); g.classList.toggle("vp-dead", !!l.down); g.classList.remove("vp-path"); g.querySelector(".rt-cost").textContent = l.cost;
       });
       Array.prototype.forEach.call(netDiv.querySelectorAll(".vp-sessg"), function (g) { g.classList.toggle("vp-down", !vpn.base.sessions[parseInt(g.getAttribute("data-s"), 10)].up); });
-      Array.prototype.forEach.call(netDiv.querySelectorAll(".vp-ce"), function (g) { g.classList.toggle("vp-on", !!vpn.on[g.getAttribute("data-ce")]); });
-      Array.prototype.forEach.call(netDiv.querySelectorAll(".vp-acc"), function (g) { g.classList.remove("vp-path"); });
+      Array.prototype.forEach.call(netDiv.querySelectorAll(".vp-ce"), function (g) { var nm = g.getAttribute("data-ce"); g.classList.toggle("vp-on", vpn.sites.some(function (x) { return x.ce === nm && vpn.on[x.id]; })); });
+      Array.prototype.forEach.call(netDiv.querySelectorAll(".vp-acc"), function (g) { g.classList.remove("vp-path"); g.classList.toggle("vp-off", !vpn.on[g.getAttribute("data-acc")]); });
       Array.prototype.forEach.call(netDiv.querySelectorAll(".vp-node"), function (g) { g.classList.remove("vp-end"); });
       if (selCell) {
         var t = trace(vpn, selCell.ce, sampleAddr(selCell.prefix));
         var provider = t.nodes.filter(function (x) { return vpn.net.routers.indexOf(x) >= 0; });
         for (var i2 = 0; i2 + 1 < provider.length; i2++) { var a = provider[i2], b = provider[i2 + 1], g2 = netDiv.querySelector('.vp-link[data-e="' + (a < b ? a + "-" + b : b + "-" + a) + '"]'); if (g2) g2.classList.add("vp-path"); }
-        [t.nodes[0], t.ce].forEach(function (c) { var g3 = c && netDiv.querySelector('.vp-acc[data-acc="' + c + '"]'); if (g3) g3.classList.add("vp-path"); });
+        [t.nodes[0], t.cid].forEach(function (c) { var g3 = c && netDiv.querySelector('.vp-acc[data-acc="' + c + '"]'); if (g3) g3.classList.add("vp-path"); });
         if (t.egress) { var ge = netDiv.querySelector('.vp-node[data-r="' + t.egress + '"]'); if (ge) ge.classList.add("vp-end"); }
       }
       panel.classList.toggle("rt-open", selLink !== null || selSess !== null);
@@ -585,7 +649,7 @@
       mxDiv.innerHTML = matrixHtml();
       var d = detailHtml(); detDiv.style.display = d ? "" : "none"; detDiv.innerHTML = d || "";
       cardsDiv.innerHTML = cardsHtml();
-      var on = vpn.sites.filter(function (s) { return vpn.on[s.ce]; }).map(function (s) { return s.ce; });
+      var on = vpn.sites.filter(function (s) { return vpn.on[s.id]; }).map(function (s) { return s.id; });
       status.textContent = on.length ? "Sites advertising their prefixes: " + on.join(", ") + "." : "No site advertises its prefixes yet: click a customer site.";
       drawGraph();
     }
@@ -619,11 +683,15 @@
       logDiv.innerHTML = "";
       refresh();
     }
-    function toggleCE(ce) {
-      var on = !vpn.on[ce], res = originate(vpn, ce, on), s = vpn.sites.filter(function (x) { return x.ce === ce; })[0];
+    function toggleAtt(id, on) {
+      var res = originate(vpn, id, on), s = vpn.sites.filter(function (x) { return x.id === id; })[0];
       if (!res) return;
-      var h = ceTitle(s) + (on ? " advertises " + s.prefixes.map(esc).join(", ") + " to " + esc(s.pe) + " (eBGP, AS " + s.as + "). " + esc(s.pe) + " installs the routes in the VRF " + dot(vpn, s.vrf) + esc(s.vrf) + " and exports them as VPN-IPv4 routes (RD " + esc(vpn.vrfs[s.vrf].rd) + ", RT " + vpn.vrfs[s.vrf].exp.map(esc).join(" ") + ", VPN label " + lbl(vpnLabel(vpn, s.pe, s.vrf)) + ", next hop " + esc(s.pe) + ")." : " withdraws its prefixes.");
+      var h = ceTitle(s) + (on ? " advertises " + s.prefixes.map(esc).join(", ") + " to " + esc(s.pe) + " (eBGP, AS " + s.as + (s.med ? ", MED " + s.med : "") + (s.lp !== 100 ? ", local preference " + s.lp : "") + "). " + esc(s.pe) + " installs the routes in the VRF " + dot(vpn, s.vrf) + esc(s.vrf) + " and exports them as VPN-IPv4 routes (RD " + esc(vpn.vrfs[s.vrf].rd) + ", RT " + vpn.vrfs[s.vrf].exp.map(esc).join(" ") + ", VPN label " + lbl(vpnLabel(vpn, s.pe, s.vrf)) + ", next hop " + esc(s.pe) + ")." : " withdraws its prefixes from " + esc(s.pe) + ".");
       log(h); runLog(res);
+    }
+    function toggleCE(ce) {   // click on a CE: all its attachments (the first click announces, the next one withdraws)
+      var all = vpn.sites.filter(function (x) { return x.ce === ce; }), on = !all.some(function (x) { return vpn.on[x.id]; });
+      all.forEach(function (x) { toggleAtt(x.id, on); });
       refresh();
     }
     function sessionOp(up) {
@@ -649,6 +717,7 @@
       runLog(r.runs); refresh();
     }
     function activate(g) {
+      if (g.getAttribute("data-att")) { var id = g.getAttribute("data-att"); toggleAtt(id, !vpn.on[id]); refresh(); return; }
       if (g.getAttribute("data-ce")) { toggleCE(g.getAttribute("data-ce")); return; }
       if (g.getAttribute("data-s") !== null) { var i = parseInt(g.getAttribute("data-s"), 10); selSess = selSess === i ? null : i; selLink = null; panel.querySelector(".rt-lerr").textContent = ""; drawGraph(); return; }
       var j = parseInt(g.getAttribute("data-l"), 10);
@@ -658,7 +727,7 @@
       drawGraph();
     }
     function target(e) {
-      var g = e.target; while (g && g !== netDiv && !(g.getAttribute && (g.getAttribute("data-ce") || g.getAttribute("data-s") !== null || g.getAttribute("data-l") !== null))) g = g.parentNode;
+      var g = e.target; while (g && g !== netDiv && !(g.getAttribute && (g.getAttribute("data-ce") || g.getAttribute("data-att") || g.getAttribute("data-s") !== null || g.getAttribute("data-l") !== null))) g = g.parentNode;
       return g && g !== netDiv ? g : null;
     }
     netDiv.addEventListener("click", function (e) { var g = target(e); if (g) activate(g); });
@@ -676,7 +745,7 @@
     }
     mxDiv.addEventListener("click", pick);
     mxDiv.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(e); } });
-    bAll.addEventListener("click", function () { if (vpn) vpn.sites.forEach(function (s) { if (!vpn.on[s.ce]) toggleCE(s.ce); }); });
+    bAll.addEventListener("click", function () { if (vpn) vpn.sites.forEach(function (s) { if (!vpn.on[s.id]) toggleAtt(s.id, true); }); refresh(); });
     bSess.addEventListener("click", function () {
       var hide = bSess.textContent.indexOf("Hide") === 0;
       bSess.textContent = hide ? "Show the iBGP sessions" : "Hide the iBGP sessions"; netDiv.classList.toggle("vp-hide", hide);

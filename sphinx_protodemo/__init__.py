@@ -29,10 +29,10 @@ __version__ = "0.2"
 logger = logging.getLogger(__name__)
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
-SCRIPTS = ["abp.js", "dns.js", "rsa.js", "dh.js", "checksum.js", "routing.js", "bgp.js", "ibgp.js", "frr.js", "rlfa.js", "tilfa.js", "ibgp_sr.js", "vpn.js", "evpn.js", "mcast.js", "ssm.js", "pimsm.js", "static_routing.js", "stp_clock.js", "stp.js", "ls_transient.js", "sr_mpls.js"]
+SCRIPTS = ["abp.js", "dns.js", "rsa.js", "dh.js", "checksum.js", "routing.js", "bgp.js", "ibgp.js", "frr.js", "rlfa.js", "tilfa.js", "ibgp_sr.js", "vpn.js", "evpn.js", "mcast.js", "ssm.js", "pimsm.js", "bier.js", "bierte.js", "static_routing.js", "stp_clock.js", "stp.js", "ls_transient.js", "sr_mpls.js", "srv6.js", "srv6_vpn.js", "srv6_evpn.js", "srv6_dc.js", "srv6_usid.js"]
 
 # simulations registered by the JavaScript shipped with the extension
-KNOWN_PROTOCOLS = ["abp", "abp-quiz", "gbn", "gbn-quiz", "sr", "sr-quiz", "tcp", "dns", "rsa", "dh", "checksum", "dv", "ls", "ecmp", "bgp", "ibgp", "frr", "rlfa", "tilfa", "ibgp-sr", "vpn", "evpn", "mcast", "ssm", "pimsm", "static-routing", "stp-clock", "stp", "ls-transient", "sr-mpls"]
+KNOWN_PROTOCOLS = ["abp", "abp-quiz", "gbn", "gbn-quiz", "sr", "sr-quiz", "tcp", "dns", "rsa", "dh", "checksum", "dv", "ls", "ecmp", "bgp", "ibgp", "frr", "rlfa", "tilfa", "ibgp-sr", "vpn", "evpn", "mcast", "ssm", "pimsm", "bier", "bierte", "static-routing", "stp-clock", "stp", "ls-transient", "sr-mpls", "srv6", "srv6-vpn", "srv6-evpn", "srv6-dc", "srv6-usid"]
 
 OPTION_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
 FALLBACK = ("This interactive simulation requires the HTML version of the document "

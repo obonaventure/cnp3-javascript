@@ -1,0 +1,48 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>srv6-vpn UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="srv6-vpn"></div>
+<div id="b" class="protocol-demo" data-protocol="srv6-vpn" data-src="CE1" data-dst="10.3.0.1" data-steer="PE3=P3" data-mode="red" data-sid="dx4"></div>
+<div id="c" class="protocol-demo" data-protocol="srv6-vpn" data-sites="CE1: PE1 red 2001:db8:1::/48 10.1.0.0/24; CE2: PE2 red 2001:db8:2::/48; CE3: PE3 red 2001:db8:3::/48" data-src="CE1" data-dst="2001:db8:3::1"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/bgp.js"></script>
+<script src="../sphinx_protodemo/static/ibgp.js"></script>
+<script src="../sphinx_protodemo/static/frr.js"></script>
+<script src="../sphinx_protodemo/static/vpn.js"></script>
+<script src="../sphinx_protodemo/static/srv6.js"></script>
+<script src="../sphinx_protodemo/static/srv6_vpn.js"></script>
+<script>
+var out = [], fails = 0;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function q(r, s) { return r.querySelector(s); }
+function qa(r, s) { return r.querySelectorAll(s); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = document.getElementById("a")
+  check(qa(a, ".vp-node").length === 6 && qa(a, ".vp-ce").length === 5 && qa(a, ".vp-ce.vp-on").length === 5, "6 routers, 5 CEs, all advertising");
+  check(/delivered to CE2/.test(txt(q(a, ".sv-sum"))) && /40 bytes/.test(txt(q(a, ".sv-sum"))) && /End\.DT4/.test(txt(a)) && qa(a, ".sv-chip").length >= 3 && qa(a, ".vp-link.sv-used").length >= 3, "default packet: delivered, no SRH, chips, path drawn");
+  var sel = q(a, ".sv-box select"); sel.value = "CE4"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+  var dst = q(a, ".sv-dst"); dst.value = "10.5.0.1"; dst.dispatchEvent(new Event("change", { bubbles: true }));
+  check(/delivered to CE5/.test(txt(q(a, ".sv-sum"))), "blue VPN: CE4 → 10.5.0.1");
+  dst.value = "10.2.0.1"; dst.dispatchEvent(new Event("change", { bubbles: true }));
+  check(/dropped/.test(txt(q(a, ".sv-sum"))) && /stays inside its VPN/.test(txt(q(a, ".sv-sum"))), "blue VPN cannot reach red 10.2.0.1");
+  click(qa(a, ".sv-m td[data-ce]")[0]);
+  check(q(a, ".sv-dst").value !== "" && /CE1/.test(txt(q(a, ".sv-sum"))), "a cell of the table selects the packet");
+  click(q(a, '.vp-ce[data-ce="CE3"]'));
+  check(!q(a, '.vp-ce[data-ce="CE3"]').classList.contains("vp-on"), "click on a CE withdraws it");
+  var b = document.getElementById("b");
+  check(/H\.Encaps\.Red/.test(txt(q(b, ".sv-sum"))) && /64 bytes/.test(txt(q(b, ".sv-sum"))) && /not carried/.test(txt(b)) && /End\.DX4/.test(txt(b)) && /SL=1/.test(txt(q(b, ".sv-chips"))), "reduced SRH, End.DX4, steering through P3");
+  check(/delivered to CE3/.test(txt(q(b, ".sv-sum"))), "delivered with End.DX4");
+var c = document.getElementById("c");
+  check(/delivered to CE3/.test(txt(q(c, ".sv-sum"))) && /End\.DT6/.test(txt(c)) && /IPv6 2001:db8:1::1 → 2001:db8:3::1/.test(txt(c)) && /next header 41/.test(txt(c)), "IPv6 customers: End.DT6, IPv6 inner packet");
+  var dc = q(c, ".sv-dst"); dc.value = "10.1.0.9"; dc.dispatchEvent(new Event("change", { bubbles: true }));
+  check(/delivered to CE1/.test(txt(q(c, ".sv-sum"))), "local IPv4 prefix of the dual-stack CE1");
+  dc.value = "zzz"; dc.dispatchEvent(new Event("change", { bubbles: true })); check(/IPv6 address such as/.test(txt(c)), "invalid address refused");
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); }
+document.getElementById("result").textContent = (fails ? "RESULT: FAILED\n" : "RESULT: ok\n") + out.join("\n");
+});
+</script>
+</body></html>

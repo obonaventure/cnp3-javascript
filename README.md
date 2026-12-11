@@ -34,7 +34,7 @@ clicked).
 | `dh-passive.html`, `dh-mitm.html` | Two Diffie-Hellman examples with the same parameters (p = 23, g = 5, a = 6, b = 15): without man in the middle (Eve only listens) and with a man in the middle; the same pair is in `docs/dh.rst` |
 | `dns-simple.html` | Simple DNS example: the laptop resolves one name by itself, no resolver, no cache |
 | `gbn-quiz.html`, `sr-quiz.html` | Standalone pages with the go-back-n and selective repeat quizzes |
-| `docs/` | Sphinx project demonstrating the extension: `index.rst` is the table of contents, with one page per protocol (`abp.rst`, `gbn.rst`, `sr.rst`, `tcp.rst`, `dns.rst` and `dns-exercises.rst`, `rsa.rst`, `dh.rst`, `checksum.rst`, `distance-vector.rst`, `link-state.rst`, `bgp.rst`, `ibgp.rst`, `frr.rst`, `ibgp-sr.rst`, `vpn.rst`, `evpn.rst`, `mcast.rst`, `ssm.rst`, `pimsm.rst`), grouped by topic |
+| `docs/` | Sphinx project demonstrating the extension: `index.rst` is the table of contents, with one page per protocol (`abp.rst`, `gbn.rst`, `sr.rst`, `tcp.rst`, `dns.rst` and `dns-exercises.rst`, `rsa.rst`, `dh.rst`, `checksum.rst`, `distance-vector.rst`, `link-state.rst`, `bgp.rst`, `ibgp.rst`, `frr.rst`, `ibgp-sr.rst`, `vpn.rst`, `evpn.rst`, `mcast.rst`, `ssm.rst`, `pimsm.rst`, `bier.rst`, `bierte.rst`), grouped by topic |
 | `docs/dns-exercises.rst` | Eight DNS exercises with a mistake in the configuration, with solutions |
 | `docs/dns-exercises/exercise1.conf` … `exercise8.conf` | Server configurations of the exercises (generated) |
 | `docs/dns-deep.conf`, `docs/dns-no-glue.conf` | Other DNS configurations: a name with six levels, and a delegation without glue (generated) |
@@ -42,6 +42,11 @@ clicked).
 | `sphinx_protodemo/static/stp.js`, `stp_clock.js` | The spanning tree simulations: `stp` (no timers, driven by clicks) and `stp-clock` (with a clock); pages `stp.html`, `stp-clock.html` |
 | `sphinx_protodemo/static/ls_transient.js` | Transient loops of link state routing (`ls-transient`, uses `routing.js`); page `ls-transient.html` |
 | `sphinx_protodemo/static/sr_mpls.js` | Segment routing with MPLS (`sr-mpls`, uses `routing.js` and `frr.js`); page `sr-mpls.html` |
+| `sphinx_protodemo/static/srv6.js` | Segment routing over IPv6 (`srv6`, RFC 8402 + RFC 8754, uses `routing.js` and `frr.js`); page `srv6.html` |
+| `sphinx_protodemo/static/srv6_vpn.js` | BGP/SRv6 VPN (`srv6-vpn`, RFC 9252: service SIDs End.DT4/End.DX4, H.Encaps / H.Encaps.Red; uses `vpn.js` and `srv6.js`); page `srv6-vpn.html` |
+| `sphinx_protodemo/static/srv6_evpn.js` | EVPN over SRv6 (`srv6-evpn`, RFC 9252: End.DT2U / End.DT2M; uses `evpn.js`, `srv6.js`, `srv6_vpn.js`); page `srv6-evpn.html` |
+| `sphinx_protodemo/static/srv6_dc.js` | "Big dumb network": fat-tree / multi-plane Clos with static routes and SRv6 uN source routing (`srv6-dc`, standalone: only needs `routing.js`); page `srv6-dc.html` |
+| `sphinx_protodemo/static/srv6_usid.js` | SRv6 micro-segments, RFC 9800 NEXT-CSID (`srv6-usid`; needs `routing.js`, `frr.js`, `srv6.js`); page `srv6-usid.html` |
 | `tests/` | Simulator tests, run with `jsc` (see Testing) |
 
 ## The simulations
@@ -669,6 +674,11 @@ macOS's `jsc` (JavaScriptCore); run from the repository root:
 | `tests/stp.js`, `tests/stp_clock.js`, `tests/stp_ui.html`, `tests/stp_clock_ui.html` | spanning tree (`stp`, `stp-clock`): core vs. an independent oracle on random networks, and the pages in headless Chrome (`./tests/run_dv_ui.sh stp_ui`) |
 | `tests/ls_transient.js`, `tests/ls_transient_ui.html` | `ls-transient`: converged start, flooding without update, loops, explore vs brute force, page in headless Chrome |
 | `tests/sr_mpls.js`, `tests/sr_mpls_ui.html` | `sr-mpls`: labels, ECMP, adjacency steering, drops, SRGBs, PHP, random networks; the page in headless Chrome |
+| `tests/srv6.js`, `tests/srv6_ui.html` | `srv6`: address plan, SRH (insertion and encapsulation), End/End.X, transit, ECMP, decapsulation, random networks; the page in headless Chrome |
+| `tests/srv6_vpn.js`, `tests/srv6_vpn_ui.html` | `srv6-vpn`: service SIDs, encapsulation, reduced SRH, steering, VPN isolation, ECMP; the page in headless Chrome |
+| `tests/srv6_evpn.js`, `tests/srv6_evpn_ui.html` | `srv6-evpn`: DT2U/DT2M, flooding by ingress replication, learning, steering, reduced SRH, ECMP, mobility, ageing; the page in headless Chrome |
+| `tests/srv6_dc.js`, `tests/srv6_dc_ui.html` | `srv6-dc`: topologies, uSIDs, paths (ECMP sets), uN forwarding, failures, spraying sender, probes, load with spraying vs hashing, planes; the page in headless Chrome |
+| `tests/srv6_usid.js`, `tests/srv6_usid_ui.html` | `srv6-usid`: identifiers, encoding into containers, uN/uA shift-and-forward, End at the end of a container, sizes, equivalence with classic SRv6 on 300 random networks; the page in headless Chrome |
 | `tests/windowed_message.js` | GBN/SR: same checks, plus the character carried by each segment |
 | `tests/abp_forced_losses.js` | ABP duration formula |
 | `tests/quiz_scenarios.js` | GBN/SR forced losses |
@@ -839,7 +849,7 @@ File `ibgp.js` (needs `routing.js` and `bgp.js` loaded first); standalone page `
 * **In a Sphinx document** the whole network comes from the options of the directive (any option becomes a `data-` attribute): `:links:` (internal links and IGP costs), `:positions:` (router positions in a 700 × 360 area),
   `:sessions:` (`mesh`, `R1~R2`, `R1>R2`), `:external:` (`R1: 100 900 med=5 lp=100 origin=i; R3: …`), `:nexthopself:` (`yes`/`no`), `:delay:`; the page has editable fields with the same content. The extension test checks that these options reach the page and that
   `routing.js`, `bgp.js`, `ibgp.js` are shipped in this order.
-* A status line and the text under each router (`exit: R2` / `exits here`) show the egress chosen; each card also says where the traffic is sent (the IGP first hop(s) towards the egress).
+* A status line shows how many routers have a route; each card also says where the traffic is sent (the IGP first hop(s) towards the egress).
 * MED oscillation example: see the docs and *Ideas / not done*.
 * *Deliver everything (until stable)*: stops after 3000 messages and says that the routing does not converge (MED oscillation is possible with route reflectors; I did not find an example with a random search over small cases, so none is provided).
 * Tests: `jsc tests/ibgp.js` (parsing, the IGP table with ECMP, split horizon, route reflection rules, ORIGINATOR_ID / CLUSTER_LIST, hot potato and IGP cost change, MED within one AS only, LOCAL_PREF, AS_PATH, router ID, next-hop-self,
@@ -847,7 +857,7 @@ File `ibgp.js` (needs `routing.js` and `bgp.js` loaded first); standalone page `
 * Not yet: several prefixes, MED oscillation example (RFC 3345), confederations, multiple route reflector clusters with cluster IDs different from the router name, add-path, an IGP that fails (only costs change), eBGP between the border routers and their neighbours
   (the external route is simply injected), BGP communities.
 
-
+* **Several prefixes and longest prefix match**: a route of `:external:` can carry a prefix token (`R1: 10.0.0.0/9 100 900 med=5`), the same border router can announce several prefixes (one item per prefix; without a token the prefix is 10.0.0.0/8 as before). Each prefix runs its own BGP (own tables, own UPDATEs, shown with their prefix) over the SAME links and iBGP sessions, so a link or session failure and a cost change hit all of them (`makeMulti`, `injectM`, `deliverM`, `runM`, `setLinkUpM`, `setSessionM`, `setIgpCostM`: wrappers over the unchanged single-prefix engine, which `vpn`, `evpn` and `ibgp-sr` keep using). Forwarding combines them: every router looks up the destination address and uses the most specific prefix for which it has a route (`lookup`, `forwardingD`, `tracePathD`/`tracePathsD`). With several prefixes the page shows one badge per route (click it to receive or withdraw that route; a click on the router does all its routes), one BGP table per prefix and a *forwarding table* in each router card, a *Send a packet from [router] to the address [...]* box above the network (with suggestions: the first and last host of each prefix; the packet is forwarded hop by hop with an animated **P** chip, and the log gives the path with the prefix used at each router and the result; the address also selects the destination of the paths panel; the text under the routers that showed the exit was removed in favour of this), and the prefix length used at each hop (`R2[/9] → R4[/9]`); deflections and loops (a router that only knows the /8 and a router on the way that knows the /9) are reported as before. See `ibgp_prefixes.html` and the two examples of `docs/ibgp.rst`. Tests: `tests/ibgp.js` (parsing, sorting, the /8 and the /9, withdrawal, shared failures, 150 random networks: the longest-match prefix and the path agree with the single-prefix engine), `tests/ibgp_ui.html`.
 
 ## Fast reroute: loop-free alternates (`frr`, RFC 5286)
 
@@ -907,6 +917,7 @@ Options: `:links:`, `:positions:`, `:core:` (the BGP-free routers), `:sessions:`
 `.. protodemo:: vpn` (standalone page `vpn.html`, file `sphinx_protodemo/static/vpn.js`, depends on `routing.js`, `bgp.js` and `ibgp.js`, which are not modified; `ibgp-sr` is unchanged). Options: `:links:` (the provider IGP links), `:positions:` (provider routers and optionally CEs), `:pe:` (PE routers = the routers with VRFs; the other provider routers are P routers: no BGP),
 `:rr:` (route reflectors: provider routers that are not PEs), `:sessions:` (`auto`: mesh of the PEs, or each RR with the PEs as clients; or an explicit list, see `ibgp`), `:srgb:` (SR-MPLS: `16000` or `16000, P2=20000`), `:vrfs:` (`red: rd=65000:1 rt=65000:1; blue: rd=65000:2 import=65000:2+65000:9 export=65000:2`; `rt=` sets both lists; default RT = RD; default RD = 65000:n),
 `:sites:` (`CE1: PE1 red 10.1.0.0/24 10.9.0.0/16 as=65001 med=0 lp=100; CE2: ...`: the CE, its PE, its VRF, its prefixes and the attributes of its eBGP routes).
+  A CE can be **multihomed**: attachments separated by `|` (`CE1: PE1 red 10.1.0.0/24 | PE2 red2 10.1.0.0/24 med=10`). `parseSites` returns one entry per attachment (`ce` = name, `id` = `CE1@PE1`, `att` = number of attachments; `id` = `ce` when there is a single attachment); `originate`, `vpn.on` and the table rows use the `id`; `trace`/`siteOf` accept an id or a name (the first attachment that is up). Click the CE = all its attachments, click an access link = one. With the **same RD** on both PEs the route reflector reflects only its best route (PE3 has one path; with a worse MED at PE2 the route is not even advertised); with **different RDs** both routes are reflected and PE3 keeps a backup (tests in `tests/vpn.js`, examples in `docs/vpn.rst`).
 
 * **VPN-IPv4 routes**: each (RD, prefix) is an independent BGP route (an instance of the iBGP core: decision process, route reflection, IGP cost, failures), so two customers can use the same prefix: `65000:1:10.1.0.0/24` and `65000:2:10.1.0.0/24`. The route carries the export Route Targets, a VPN label allocated by the egress PE (per VRF) and the next hop = the egress PE.
   Two VRFs with the same RD and the same prefix on different PEs end up in the same NLRI and compete in the decision process (why the RD must differ); on the same PE this is rejected.
@@ -963,6 +974,29 @@ All the links are **point-to-point**, including the link between a PC and its ro
 * Tests: `jsc tests/ssm.js` (parsing, the Joins step by step, the second receiver, the branch, the leaves and the Prunes, the RPF check, two sources with the same group, failure, re-homing and repair, partitions, and 250 random networks with 2000 random operations (subscribe, leave, link failure and repair, data): after the queues are empty the states exist exactly on the routers of the ideal trees, the trees are the ideal ones and every subscriber receives exactly one copy of each packet), `./tests/run_dv_ui.sh ssm_ui`.
 * Not done: Join/Prune refresh and hold timers (the state never expires, the messages are never lost except on a failed link), Hello and neighbour discovery, IGMP queries and timers, multi-access LANs (Prune override, Assert, designated router), ASM (PIM-SM with an RP, Register, shared tree and SPT switchover), PIM-DM interworking, BIDIR, MSDP.
 
+## BIER: Bit Indexed Explicit Replication (`bier`, RFC 8279)
+
+`.. protodemo:: bier` (standalone page `bier.html`, file `sphinx_protodemo/static/bier.js`, built from `ssm.js`; depends on `routing.js` and `mcast.js` for the parsers, the unicast tables (asymmetric costs `R1-R2:2/5`, ties to the lowest name) and the links). Options: `:links:`, `:positions:`, `:pcs:`, `:members:` (`239.1.1.1: pc2 pc3; 239.1.1.2: pc4`: the groups, at most 4, and the PCs that are members at the start), `:bsl:` (BitString length: 4, 8, 16, 32 or 64, default 8; deliberately shorter than the 64 bits and more of the RFC so that the bits can be drawn), `:bfr-ids:` (`R1:1; R2:2`, default 1, 2, ... in the order of the routers). Point-to-point links only.
+
+* **No state per group**: every router is a BFR with a BFR-id (SI = (id-1) div BSL, bit = (id-1) mod BSL + 1, bit 1 rightmost) and a **BIFT** computed from its unicast table: for each BFR-id the BFR-NBR and the F-BM (the bits of the same SI reached through the same neighbour). The BIFT is shown on every router card.
+* **Sending**: a click on a PC sends a native packet (**M** bubble) for the group chosen in the selector. The BFIR (its router) finds the BFERs of the group (the overlay signalling is not simulated: membership is known at once, the check boxes change it) and sends one BIER packet (**B** bubble, BitString written next to it) per SI that has BFERs.
+* **Forwarding** (RFC 8279, 6.5): a click on a router processes ONE packet; for each set bit, lowest first: local entry, decapsulate and deliver to the member PCs (not to the source); otherwise copy with BitString AND F-BM to the BFR-NBR and clear the F-BM in the original. A bit with no route is cleared.
+* **Failures**: a click on a link fails or repairs it; the BIFTs follow the unicast tables, the packets in flight on the link are lost, there is nothing else to repair.
+* **Show the BIER tree** of a source for the selected group: a dry run of the forwarding procedure with the BitString of each copy on its edge, compared with the union of the unicast paths from the BFIR to the BFERs.
+* Tests: `jsc tests/bier.js` (parsing, SI and bit arithmetic, BIFTs, a packet step by step, groups, membership changes, two SIs, link failure, partition, and 300 random networks with random BFR-ids and BSLs: every member gets exactly one copy, the others none, the tree is the union of the unicast paths, and the same holds after a random link failure), `./tests/run_dv_ui.sh bier_ui`.
+* Not done: advertisement of the BFR-ids and BIFT construction by IS-IS/OSPF/BGP, the overlay (MVPN, IGMP/PIM at the edge), sub-domains, BIER-TE, FRR, encapsulation fields (TTL, entropy, OAM), ECMP (the first equal-cost next hop is used).
+
+## BIER-TE: Tree Engineering (`bierte`, RFC 9262)
+
+`.. protodemo:: bierte` (standalone page `bierte.html`, file `sphinx_protodemo/static/bierte.js`, built from `bier.js`; depends on `routing.js` and `mcast.js`). Options: `:links:`, `:positions:`, `:pcs:`, `:members:` (as in `bier`), `:bsl:` (16, 32, 64 or 128, default 32; one bit per link direction and one per router with PCs are needed: the page says how many if the BitString is too short). Point-to-point links only, one BitString (no SI).
+
+* **A bit is an adjacency**: the controller numbers them 1, 2, 3, ... router by router (the numbers are drawn along the links, one per direction; green and bold when the installed tree uses them). Each router has a **BIFT-TE** with only its own adjacencies: *forward_connected* (the link to a neighbour) and *local_decap* (deliver to the local members). No unicast routing is used to forward.
+* **The controller owns the tree**: for each flow (source, group) it computes the tree and installs its BitString in the BFIR: by default the union of the unicast shortest paths (what `bier` does) or an **engineered** tree: *Show the BIER-TE tree*, click a link and *Toggle the link in the tree* (the tree is the spanning tree of the chosen links from the BFIR, pruned of the branches without member). *Controller: recompute the tree* and *Controller: shortest-path tree* reinstall it.
+* **Forwarding** (RFC 9262, 4.3.2): a click on a PC sends a native packet (**M**); the BFIR adds the BitString of the flow (installed at the first packet if needed); a click on a router processes ONE packet (**T**, with its bits): one copy per bit that is a bit of one of its adjacencies, the copies carry the BitString with all the bits of that router reset, the other bits are ignored.
+* **Nothing is automatic**: a link failure (the IGP changes, the BitString does not) makes the copies that need the link be dropped where the adjacency is down; a member that joins does not get the packets, a member that leaves is just not delivered to, until the controller recomputes; the page says when the installed tree is out of date.
+* Tests: `jsc tests/bierte.js` (bit assignment, BIFT-TE, the default tree, engineering and pruning, failures and members, and 300 random networks: the shortest-path tree delivers exactly once, a random engineered tree delivers once to the members it reaches and only routers of the tree process the packet, never more than one copy after a failure), `./tests/run_dv_ui.sh bierte_ui`.
+* Not done: forward_routed adjacencies (loose hops), ECMP adjacencies, bit reuse between routers, several sets (SI), sub-domains, FRR for BIER-TE, the controller protocol (instant), multi-access links.
+
 ## PIM-SM: shared tree via the RP (`pimsm`, RFC 7761)
 
 `.. protodemo:: pimsm` (standalone page `pimsm.html`, file `sphinx_protodemo/static/pimsm.js`; depends on `routing.js` and `mcast.js`, which it reuses for the parsers, the unicast tables (asymmetric costs `R1-R2:2/5`) and the RPF). Options: `:links:`, `:positions:`, `:pcs:`, `:rp:` (the rendez-vous point, a router, default `R4`), `:receivers:` (PCs that have joined at the start, default `pc4`), `:group:` (ASM range, not 232/8, default 224.1.1.1). Point-to-point links only.
@@ -1006,6 +1040,58 @@ The addresses of the links are generated: IPv4 `172.16.k.0/30` (the first router
 * Default network: a 2×3 grid `A-B:1, B-C:1, D-E:1, E-F:1, A-D:1, B-E:1, C-F:1` (A → F has three equal-cost paths).
 * Not simulated yet: anycast SIDs, prefix SIDs of external prefixes, binding SIDs, SRLB, the NP-flag and explicit null, failures and TI-LFA (see `tilfa`), TTL, entropy labels, flow hashing (every ECMP branch is shown instead).
 * Tests: `jsc tests/sr_mpls.js` (configuration errors, label tables, ECMP and the probabilities, adjacency steering, a longer-than-shortest path, drops, different SRGBs with the swap, no PHP, asymmetric costs, and 120 random networks with random SRGBs, PHP or not, node and adjacency segments: every branch is delivered at the endpoint with the sum of the IGP costs and the number of branches equals the number of ECMP paths counted independently) and `./tests/run_dv_ui.sh sr_mpls_ui`. Extension test: 18 demos.
+
+## Segment routing over IPv6 (`srv6`, RFC 8402 + RFC 8754)
+
+`.. protodemo:: srv6` (standalone page `srv6.html`, file `sphinx_protodemo/static/srv6.js`, docs page `docs/srv6.rst`; **needs `routing.js` and `frr.js`** first). Derived from `sr-mpls`.
+
+* Address plan: locator `fc00:0:N::/48`, End SID `fc00:0:N::1`, End.X SIDs `fc00:0:N::fK` (K = index of the neighbour in alphabetical order), router address `2001:db8:N::1`; N = node number (`sids`, default 1, 2, ... alphabetical).
+* `buildPacket`: SRH with the segments in reverse order, SL = index of the active segment, DA = active segment; `mode: insert` (Segment List[0] = the destination) or `encap` (outer header + SRH, inner packet). `overhead` = 8 + 16 per segment (+ 40 when encapsulated).
+* `forward` (RFC 8754 4.3): DA not local = transit (SRH ignored, FIB, ECMP followed, hop limit -1); local End/End.X with SL > 0 = SL--, DA := Segment List[SL] (End: FIB, End.X: the adjacency); SL = 0 = delivery or decapsulation. Any SID can follow any other.
+* Page: click a router = source, select the destination, build the segment list with buttons or by typing (`C C>F`); each link shows `DA ... SL=n`; the table shows the packet (DA, SRH, active segment) at each hop; SID and FIB tables.
+* Not simulated: HMAC/TLVs, PSP/USP, End.DT/DX, reduced SRH, SR domain filtering, ICMPv6, failures, TI-LFA.
+* Tests: `jsc tests/srv6.js`; UI: `./tests/run_dv_ui.sh srv6_ui`.
+
+## BGP/SRv6 VPN (`srv6-vpn`, RFC 9252 + RFC 8986)
+
+`.. protodemo:: srv6-vpn` (page `srv6-vpn.html`, file `sphinx_protodemo/static/srv6_vpn.js`, docs `docs/srv6-vpn.rst`; **needs** `routing.js`, `bgp.js`, `ibgp.js`, `frr.js`, `vpn.js`, `srv6.js`). `vpn.js` exports `originAt`, `svgOf`, `cePositions`, `injectCss`, `FIELDS` for it.
+
+* Control plane = `vpn.js` (all CEs advertise at start; click a CE to withdraw). The egress PE advertises a **service SID**: End.DT4 `fc00:0:N::dK` (per VRF) or End.DX4 `fc00:0:N::eJ` (per CE).
+* `send(d, ce, addr)`: VRF lookup at the ingress PE, **H.Encaps** (SRH with all the segments) or **H.Encaps.Red** (first segment only in the DA), one segment = no SRH; transit routers ignore the SRH, End/End.X as in `srv6`, End.DT4 = decapsulate + VRF lookup, End.DX4 = decapsulate + send to the CE. ECMP branches are all followed.
+* **IPv6 customers**: `vpn.js` accepts IPv4 and IPv6 prefixes in `sites` (`parseAddr`, `fmtAddr`, `validAddr`, `family`, `addrCmp`; `inPrefix`/`sampleAddr` work for both); the SIDs are End.DT6 `fc00:0:N::ddK` / End.DX6 `fc00:0:N::eeJ`, the inner packet is IPv6 (next header 41, hop limit). Standalone page `srv6-vpn6.html`.
+* `steer: PE3=P1>P3 P3` adds End/End.X segments before the service SID for the traffic towards PE3.
+* Tests: `jsc tests/srv6_vpn.js`; UI: `./tests/run_dv_ui.sh srv6_vpn_ui`.
+
+## EVPN over SRv6 (`srv6-evpn`, RFC 9252 + RFC 8986)
+
+`.. protodemo:: srv6-evpn` (page `srv6-evpn.html`, file `sphinx_protodemo/static/srv6_evpn.js`, docs `docs/srv6-evpn.rst`; **needs** `routing.js`, `bgp.js`, `ibgp.js`, `frr.js`, `vpn.js`, `evpn.js`, `srv6.js`, `srv6_vpn.js`). `evpn.js` exports `svgOf`, `hostPositions`, `injectCss`, `FIELDS` for it.
+
+* Control plane = `evpn.js` (Type 3 at start, Type 2 when a host sends a frame, `learn`, `ageOut`, `moveHost`). Service SIDs: **End.DT2U** `fc00:0:N::cK` (Type 2) and **End.DT2M** `fc00:0:N::bK` (Type 3), K = index of the EVI.
+* `send(d, host, dstMac)`: known unicast = one encapsulated copy (H.Encaps / H.Encaps.Red, one segment = no SRH) to the egress PE of the Type 2 route; otherwise flooded: local ports + one copy per PE of the Type 3 routes. DT2U = bridge table lookup, DT2M = flood on the local ports. `walk` follows every ECMP branch.
+* Page: source host (click it), destination MAC, "Send a frame" (the PE learns the MAC), "Every host sends a frame", "Age out"; table of all host pairs; SIDs and bridge tables.
+* Tests: `jsc tests/srv6_evpn.js`; UI: `./tests/run_dv_ui.sh srv6_evpn_ui`.
+
+## A big dumb network (`srv6-dc`, SRv6 uN source routing in a fat-tree)
+
+`.. protodemo:: srv6-dc` (page `srv6-dc.html`, file `sphinx_protodemo/static/srv6_dc.js`, docs `docs/srv6-dc.rst`; needs only `routing.js` for the page styles). Based on "Resilient AI Supercomputer Networking using MRC and SRv6" (Handley et al.) and the talk "Big dumb networks" (IRTF Open, IETF 127); only the use of SRv6 is simulated.
+
+* Topologies (`build`): fat-tree `kind: fattree` with `k` = 2, 4, 6 (edge/aggregation/core, hosts below the edges) or two-tier Clos `kind: clos` (`leaves`, `spines`, `hosts`, `planes` 1-2, one NIC port per plane). Switch uSIDs: 0x01xx tier 0, 0x02xx tier 1, 0x03xx tier 2.
+* Address = 32-bit block `fcbb:bb00` + six 16-bit uSIDs (switches of the path, then the downlink number of the destination NIC). `paths(net, src, dst)`: **all the shortest paths** (the ECMP set, one SRv6 address per path = one EV): (k/2)² between pods, k/2 in a pod, 1 under an edge switch; one set per plane.
+* `forward`: uN shift-and-forward. The switch checks that the first 48 bits are its locator + uSID, shifts left by 16 bits, decrements the hop limit and looks the new first 48 bits up in its **static table (one entry per port, never changed)**. A failed link is not known: the packet is lost. A DA that does not name the switch, or a uSID of a non-neighbour: dropped.
+* `makeSender` / `sendPackets` / `probe`: a minimal MRC-like sender: active EV set + backup list + bad list; a lost packet retires its EV, takes a backup EV and is sent again; two successful probes bring a path back.
+* `load`: permutation traffic with `spray` (every flow round robin over all its paths) or `hash` (one path per flow): max / average load of the fabric links.
+* Page: click two hosts, a path of the table (trace of a packet with the address at each hop), a switch (its static table), a link (fail / repair); buttons: all the paths, send 100 packets, probe, load experiments (links coloured and labelled by load).
+* Tests: `jsc tests/srv6_dc.js`; UI: `./tests/run_dv_ui.sh srv6_dc_ui`.
+
+## SRv6 micro-segments (`srv6-usid`, RFC 9800 NEXT-CSID)
+
+`.. protodemo:: srv6-usid` (page `srv6-usid.html`, file `sphinx_protodemo/static/srv6_usid.js`, docs `docs/srv6-usid.rst`; loads after `srv6.js`, whose network, segment syntax and shortest paths it reuses).
+
+* Block `fcbb:bb00::/32`, 16-bit uSIDs, a 128-bit container = the block + six uSIDs. uN uSID = node number (the IGP advertises the /48 locator block + uN); uA uSID = `0xe000 + 16 n + k` (local to its router, not advertised).
+* `encode`: End X -> uN X; End.X X>Y -> uN X, uA X>Y (a uN is not repeated after its own uN or a uA that leads to it); containers of 6 uSIDs. `buildPacket`: encapsulation (DA = container 1, reduced SRH with the other containers, no SRH for one container) or insertion (SRH = [destination, other containers]).
+* `forward`: uN / uA: if the next uSID is not 0, shift left by 16 bits, hop limit - 1, then FIB lookup (uN) or adjacency (uA); if it is 0, End / End.X of RFC 8986 (SL--, DA := next container; SL = 0: decapsulation or delivery). Transit routers forward by the /48 locator. ECMP followed with probabilities, as in `srv6`.
+* `sizes`: header bytes with uSIDs against classic SRv6. Test: the same paths, costs and status as `srv6.forward` for 300 random networks and lists (up to 9 segments), both modes.
+* Tests: `jsc tests/srv6_usid.js`; UI: `./tests/run_dv_ui.sh srv6_usid_ui`. Not simulated: REPLACE-CSID, other block / C-SID sizes, End.DT uSIDs.
 
 ## Transient loops in link state routing (`ls-transient`)
 

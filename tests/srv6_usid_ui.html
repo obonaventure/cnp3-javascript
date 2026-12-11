@@ -1,0 +1,43 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>srv6-usid UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="srv6-usid"></div>
+<div id="b" class="protocol-demo" data-protocol="srv6-usid" data-src="A" data-dst="F" data-segments="B C E D A B C" data-mode="insert"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/frr.js"></script>
+<script src="../sphinx_protodemo/static/srv6.js"></script>
+<script src="../sphinx_protodemo/static/srv6_usid.js"></script>
+<script>
+var out = [], fails = 0;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function $(id) { return document.getElementById(id); }
+function q(r, s) { return r.querySelector(s); }
+function qa(r, s) { return r.querySelectorAll(s); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function setSegs(r, v) { var i = q(r, ".su-segs-in"); i.value = v; i.dispatchEvent(new Event("change", { bubbles: true })); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = $("a");
+  check(qa(a, ".fr-node").length === 6 && qa(a, ".fr-link").length === 7 && qa(a, ".su-seg").length >= 6 + 14 && q(a, ".su-segs-in").value === "", "6 routers, 7 links, palette of uN and uA segments");
+  check(/3 paths \(ECMP\)/.test(txt(q(a, ".su-sum"))) && !q(a, ".su-cont"), "plain IPv6 A → F: 3 ECMP paths, no encoding");
+  click(q(a, '.su-seg[data-seg="B"]')); click(q(a, '.su-seg[data-seg="C>F"]'));
+  check(q(a, ".su-segs-in").value === "B C>F" && /1 path/.test(txt(q(a, ".su-sum"))) && /\+40 bytes/.test(txt(q(a, ".su-sum"))), "B C>F: one path, 40 bytes");
+  check(qa(a, ".su-cont").length === 1 && qa(a, ".su-cell.su-n").length === 2 && qa(a, ".su-cell.su-x").length === 1 && /1 container/.test(txt(a)), "one container with 2 uN and 1 uA");
+  check(/Header added: 40 bytes with uSIDs \(outer IPv6 header 40, no SRH\) against 80 bytes with classic SRv6/.test(txt(a)) && /50 % smaller/.test(txt(a)), "comparison with classic SRv6: 40 against 80 bytes");
+  check(/shift the uSIDs left by 16 bits: DA := fcbb:bb00:0003:/.test(txt(a)) && qa(a, ".su-chip").length >= 3, "the shift is shown, chips on the links");
+  check(qa(a, ".su-act").length >= 3, "the active uSID is highlighted");
+  setSegs(a, "B C>F X"); check(/unknown router/.test(txt(a)), "an invalid segment is reported");
+  setSegs(a, "B C E D A B C");
+  check(qa(a, ".su-cont").length === 2 && /2 containers/.test(txt(a)) && /End behaviour|container is finished/.test(txt(a)) && /SL := 1 - 1 = 0/.test(txt(a)), "7 uSIDs: 2 containers, End when the container is finished");
+  click(q(a, '.fr-node[data-r="D"]')); check(q(a, ".su-sum").textContent.indexOf("Source node D") === 0, "click a router: it becomes the source");
+  var b = $("b");
+  check(qa(b, ".su-cont").length === 2 && /insertion/.test(txt(q(b, ".su-sum"))) && /all delivered/.test(txt(q(b, ".su-sum"))) && /\+40 bytes/.test(txt(q(b, ".su-sum"))), "insertion with 2 containers: SRH of 40 bytes, delivered");
+  click(q(a, "summary")); // no crash
+  check(qa(a, ".su-card").length === 6 && /uN: shift left by 16 bits/.test(txt(a)), "tables of the 6 routers with their uN and uA");
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); }
+document.getElementById("result").textContent = (fails ? "RESULT: FAILED\n" : "RESULT: ok\n") + out.join("\n");
+});
+</script>
+</body></html>

@@ -3,6 +3,7 @@
 <body>
 <div id="a" class="protocol-demo" data-protocol="vpn"></div>
 <div id="b" class="protocol-demo" data-protocol="vpn" data-links="PE1-P1:1, P1-PE2:1, P1-PE3:1" data-pe="PE1, PE2, PE3" data-rr="P1" data-vrfs="hub: rd=1:1 import=1:2 export=1:1; spoke: rd=1:2 import=1:1 export=1:2" data-sites="H: PE1 hub 10.0.0.0/16; S1: PE2 spoke 10.1.0.0/24; S2: PE3 spoke 10.2.0.0/24"></div>
+<div id="dh" class="protocol-demo" data-protocol="vpn" data-links="PE1-P1:1, PE2-P1:3, PE3-P1:1" data-pe="PE1, PE2, PE3" data-rr="P1" data-positions="PE1:100,100; P1:350,180; PE2:100,280; PE3:600,180" data-vrfs="red1: rd=65000:1 rt=65000:1; red2: rd=65000:11 rt=65000:1" data-sites="CE1: PE1 red1 10.1.0.0/24 | PE2 red2 10.1.0.0/24; CE3: PE3 red1 10.3.0.0/24"></div>
 <pre id="result">RUNNING</pre>
 <script src="../sphinx_protodemo/static/routing.js"></script>
 <script src="../sphinx_protodemo/static/bgp.js"></script>
@@ -13,6 +14,7 @@ var out = [], fails = 0, done = false;
 function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
 function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
 function q(root, sel) { return root.querySelector(sel); }
+function qa(root, sel) { return root.querySelectorAll(sel); }
 function txt(el) { return el.textContent.replace(/\s+/g, " "); }
 function finish() { if (done) return; done = true; document.getElementById("result").textContent = "RESULT: " + (fails ? "FAILED\n" + out.join("\n") : "ok"); }
 document.addEventListener("DOMContentLoaded", function () {
@@ -65,6 +67,15 @@ try {
   check(/not a PE/.test(bad({ sites: "X: P1 red 10.1.0.0/24" })), "site on a P router rejected");
   check(/unknown VRF/.test(bad({ sites: "X: PE1 green 10.1.0.0/24" })), "unknown VRF rejected");
   check(/different RDs/.test(bad({ vrfs: "red: rd=1:1 rt=1:1; blue: rd=1:1 rt=1:2", sites: "A: PE1 red 10.1.0.0/24; B: PE1 blue 10.1.0.0/24" })), "same RD / prefix / PE rejected");
+  // a CE attached to two PEs
+  var dh = document.getElementById("dh");
+  check(qa(dh, ".vp-ce").length === 2 && qa(dh, ".vp-acc").length === 3 && qa(dh, ".vp-accg").length === 3 && qa(dh, ".vp-ce.vp-on").length === 0, "multihomed CE1: one box, two access links (3 attachments in total), nothing advertised yet");
+  click(q(dh, '.vp-ce[data-ce="CE1"]'));
+  check(qa(dh, ".vp-ce.vp-on").length === 1 && qa(dh, ".vp-acc.vp-off").length === 1 && /CE1@PE1/.test(txt(dh)) && /CE1@PE2/.test(txt(dh)), "a click on CE1 announces both attachments");
+  click(q(dh, '.vp-accg[data-att="CE1@PE1"]'));
+  check(/withdraws its prefixes from PE1/.test(txt(q(dh, ".rt-log"))) && qa(dh, ".vp-acc.vp-off").length === 2, "a click on an access link withdraws that attachment only");
+  click(q(dh, '.vp-ce[data-ce="CE3"]'));
+  check(/✓ CE1/.test(txt(q(dh, 'td[data-ce="CE3"][data-p="10.1.0.0/24"]'))) && /CE1@PE2/.test(txt(q(dh, ".vp-m"))), "CE3 reaches CE1 through its remaining attachment");
   finish();
 } catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); finish(); }
 });

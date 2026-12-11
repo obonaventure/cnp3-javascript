@@ -397,6 +397,8 @@
     active: active, rtsOf: rtsOf, importers: importers, accepts: accepts, deliver: deliver, run: run, startup: startup, macTable: macTable, lookupMac: lookupMac, floodList: floodList, arpTable: arpTable,
     pathHops: pathHops, trace: trace, arp: arp, learn: learn, ageOut: ageOut, settle: settle, moveHost: moveHost, matrix: matrix, labelTable: labelTable, setLinkUp: setLinkUp, setIgpCost: setIgpCost, setSession: setSession
   };
+  // exported for srv6_evpn.js (the page elements; FIELDS and the drawing functions are defined below)
+  var ready = function () { ProtoDemo.evpn.svgOf = svgOf; ProtoDemo.evpn.hostPositions = hostPositions; ProtoDemo.evpn.injectCss = injectCss; ProtoDemo.evpn.FIELDS = FIELDS; };
 
   // ------------------------------------------------------------------ the page
 
@@ -785,6 +787,7 @@
   }
 
   ProtoDemo.protocols.evpn = mountEVPN;
+  ready();
   function autoMount() {
     var nodes = document.querySelectorAll(".protocol-demo[data-protocol]");
     Array.prototype.forEach.call(nodes, function (el) {

@@ -15,7 +15,7 @@ function mk(o) {
   return v;
 }
 function on(v, ce) { var r = V.originate(v, ce, true); return r; }
-function all(v) { v.sites.forEach(function (s) { on(v, s.ce); }); }
+function all(v) { v.sites.forEach(function (s) { on(v, s.id); }); }
 
 // ---- parsing
 var pv = V.parseVrfs("red: rd=65000:1 rt=65000:1; blue: rd=65000:2 import=65000:2+65000:9 export=65000:2; green: rd=1.2.3.4:5");
@@ -164,4 +164,35 @@ for (var it = 0; it < 300; it++) {
   });
 }
 check(runs > 100 && bad === 0 && nd > 300 && ndrop > 300, "random VPN networks: " + runs + " networks, " + nd + " delivered, " + ndrop + " dropped, " + bad + " problems");
+
+// ---- a CE attached to two PEs (multihoming), with a route reflector: same RD or different RDs
+var dh = V.parseSites("CE1: PE1 red 10.1.0.0/24 | PE2 red 10.1.0.0/24 med=10; CE3: PE3 red 10.3.0.0/24", V.parseVrfs("red: rd=65000:1 rt=65000:1").vrfs, ["PE1", "PE2", "PE3"]);
+check(!dh.errors.length && dh.sites.length === 3 && dh.sites[0].id === "CE1@PE1" && dh.sites[1].id === "CE1@PE2" && dh.sites[2].id === "CE3" && dh.sites[0].att === 2 && dh.sites[2].att === 1 && dh.sites[0].as === dh.sites[1].as && dh.sites[1].med === 10 && dh.sites[0].med === 0 && dh.sites[2].as === dh.sites[0].as + 1, "multihomed CE: attachments, ids, same AS, own med");
+check(/attached twice/.test(V.parseSites("CE1: PE1 red 10.1.0.0/24 | PE1 red 10.1.0.0/24", V.parseVrfs("red: rd=1:1").vrfs, ["PE1"]).errors.join()) && /not a PE/.test(V.parseSites("CE1: PE1 red 10.1.0.0/24 | P9 red 10.1.0.0/24", V.parseVrfs("red: rd=1:1").vrfs, ["PE1"]).errors.join()) && /no prefix on its attachment to PE2/.test(V.parseSites("CE1: PE1 red 10.1.0.0/24 | PE2 red", V.parseVrfs("red: rd=1:1").vrfs, ["PE1", "PE2"]).errors.join()), "multihoming errors");
+var RRL = "PE1-P1:1, PE2-P1:3, PE3-P1:1";   // P1 is the route reflector; PE3 is closer to PE1 than to PE2
+function ncands(v, key, r) { var n = v.nlris.filter(function (x) { return x.key === key; })[0]; return n ? n.sim.rib[r].cands.length : -1; }
+var same = mk({ links: RRL, pe: "PE1, PE2, PE3", rr: "P1", vrfs: "red: rd=65000:1 rt=65000:1", sites: "CE1: PE1 red 10.1.0.0/24 | PE2 red 10.1.0.0/24; CE3: PE3 red 10.3.0.0/24" });
+check(same.nlris.length === 2 && same.nlris.filter(function (x) { return x.prefix === "10.1.0.0/24"; })[0].origins.length === 2, "same RD: one VPN-IPv4 NLRI with two origins (PE1 and PE2)");
+all(same);
+check(ncands(same, "65000:1:10.1.0.0/24", "P1") === 2 && ncands(same, "65000:1:10.1.0.0/24", "PE3") === 1, "same RD: the route reflector receives both routes but reflects only its best one: PE3 learns a single path");
+var tS = V.vrfTable(same, "PE3", "red").filter(function (r) { return r.prefix === "10.1.0.0/24"; })[0];
+check(tS && tS.egress === "PE1" && tS.others.length === 0, "same RD: PE3 only knows PE1 (no backup path)");
+check(V.trace(same, "CE3", "10.1.0.5").status === "delivered" && V.trace(same, "CE3", "10.1.0.5").egress === "PE1", "same RD: traffic of CE3 goes through PE1");
+var sameMed = mk({ links: RRL, pe: "PE1, PE2, PE3", rr: "P1", vrfs: "red: rd=65000:1 rt=65000:1", sites: "CE1: PE1 red 10.1.0.0/24 | PE2 red 10.1.0.0/24 med=10; CE3: PE3 red 10.3.0.0/24" }); all(sameMed);
+check(ncands(sameMed, "65000:1:10.1.0.0/24", "P1") === 1 && ncands(sameMed, "65000:1:10.1.0.0/24", "PE2") === 2, "same RD with a worse MED at PE2: PE2 prefers the route of PE1 (lower MED) over its own eBGP route, so it does not advertise its own route: the RR never sees it");
+V.originate(same, "CE1@PE1", false);
+var tS2 = V.vrfTable(same, "PE3", "red").filter(function (r) { return r.prefix === "10.1.0.0/24"; })[0];
+check(tS2 && tS2.egress === "PE2" && V.trace(same, "CE3", "10.1.0.5").egress === "PE2" && V.trace(same, "CE3", "10.1.0.5").ce === "CE1" && V.trace(same, "CE3", "10.1.0.5").cid === "CE1@PE2", "same RD: after the withdrawal at PE1 the RR reflects the route of PE2");
+var diff = mk({ links: RRL, pe: "PE1, PE2, PE3", rr: "P1", vrfs: "red1: rd=65000:1 rt=65000:1; red2: rd=65000:11 rt=65000:1", sites: "CE1: PE1 red1 10.1.0.0/24 | PE2 red2 10.1.0.0/24 med=10; CE3: PE3 red1 10.3.0.0/24" });
+check(diff.nlris.filter(function (x) { return x.prefix === "10.1.0.0/24"; }).length === 2, "different RDs: two VPN-IPv4 NLRIs for the same prefix");
+all(diff);
+check(ncands(diff, "65000:1:10.1.0.0/24", "PE3") === 1 && ncands(diff, "65000:11:10.1.0.0/24", "PE3") === 1, "different RDs: the RR reflects both routes, PE3 learns both");
+var tD = V.vrfTable(diff, "PE3", "red1").filter(function (r) { return r.prefix === "10.1.0.0/24"; })[0];
+check(tD && tD.others.length === 1 && tD.egress === "PE1" && tD.others[0].egress === "PE2", "different RDs: PE3 has a best path (PE1) and a backup (PE2)");
+V.originate(diff, "CE1@PE1", false);
+var tD2 = V.vrfTable(diff, "PE3", "red1").filter(function (r) { return r.prefix === "10.1.0.0/24"; })[0];
+check(tD2 && tD2.egress === "PE2" && tD2.others.length === 0 && V.trace(diff, "CE3", "10.1.0.5").status === "delivered", "different RDs: after the withdrawal PE3 uses the backup it already had");
+// the CE selects its attachment: by name = the first one that is up
+var sNm = V.siteOf(diff, "CE1"); check(sNm.id === "CE1@PE2" && V.siteOf(diff, "CE1@PE1").id === "CE1@PE1", "siteOf: by id, or by name (first attachment that is up)");
+check(V.trace(diff, "CE1@PE2", "10.3.0.1").status === "delivered" && V.trace(diff, "CE1@PE2", "10.3.0.1").nodes[0] === "CE1@PE2", "a multihomed CE sends through the chosen attachment");
 print(fails ? "vpn tests: FAILED (" + fails + ")" : "vpn tests: ok");

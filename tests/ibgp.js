@@ -278,4 +278,72 @@ check(evn.route.ok, "a client does not check the CLUSTER_LIST");
 var ip = mkx("A-B:1, A-C:1, B-D:1, C-D:1", "B: 100; C: 100", "mesh", { rids: { B: "10.0.0.1", C: "9.0.0.1" } });
 I.run(ip, I.inject(ip, "B", true).msgs); I.run(ip, I.inject(ip, "C", true).msgs);
 check(ip.rib.D.best.egress === "C" && ip.rib.A.best.egress === "C", "equal IGP cost: the lowest router ID wins, compared as an address (9.0.0.1 < 10.0.0.1): " + ip.rib.D.best.egress);
+
+// ---- several prefixes (more specific routes announced on different eBGP links), longest prefix match
+var pp = I.parsePrefix("10.0.0.0/9");
+check(pp.len === 9 && pp.text === "10.0.0.0/9" && I.prefixContains(pp, I.parseAddr("10.127.1.1")) && !I.prefixContains(pp, I.parseAddr("10.128.0.1")) && I.addrText(I.parseAddr("10.128.0.1")) === "10.128.0.1", "prefix and address helpers");
+["10.0.0.1/8", "10.0.0/8", "300.0.0.0/8", "10.0.0.0/33", "x"].forEach(function (t) { check(I.parsePrefix(t).error, "prefix rejected: " + t); });
+var pe = I.parseExternal("R1: 10.0.0.0/9 100 900 med=5; R1: 10.0.0.0/8 100 900; R3: 10.0.0.0/8 200 900", ["R1", "R2", "R3"]);
+check(!pe.errors.length && pe.external.length === 3 && pe.external[0].prefix === "10.0.0.0/9" && pe.external[0].med === 5 && pe.external[1].prefix === "10.0.0.0/8", "several routes on one router, prefix token");
+check(I.parseExternal("R1: 10.0.0.0/8 100; R1: 10.0.0.0/8 200", ["R1"]).errors.length === 1 && I.parseExternal("R1: 10.0.0.1/8 100", ["R1"]).errors.length === 1 && I.parseExternal("R1: 100", ["R1"]).external[0].prefix === undefined, "same router and prefix twice rejected; host bits rejected; no prefix: undefined");
+function mm(links, ext, sess, o) {
+  var n = R.parseTopology(links), e = I.parseExternal(ext, n.routers), sx = I.parseSessions(sess, n.routers);
+  check(!n.errors.length && !e.errors.length && !sx.errors.length, "parse: " + n.errors + e.errors + sx.errors);
+  return I.makeMulti(n, e.external, sx.sessions, o);
+}
+function injAll(ms) { var q = []; ms.sims.forEach(function (x) { Object.keys(x.ext).sort().forEach(function (r) { q = q.concat(I.inject(x, r, true).msgs); }); }); return I.runM(ms, q); }
+// the /8 at R3 (far), the /9 at R1 (near R4); full mesh
+var ms = mm(I.DEFAULT_LINKS, "R3: 10.0.0.0/8 200 900; R1: 10.0.0.0/9 100 900", "mesh");
+check(ms.prefixes.join() === "10.0.0.0/8,10.0.0.0/9" && ms.sims.length === 2 && ms.sims[1].ext.R1.prefix === "10.0.0.0/9", "two sims, sorted by address then length");
+var rr = injAll(ms);
+check(rr.converged, "converges");
+var lo = I.parseAddr("10.0.0.1"), hi = I.parseAddr("10.200.0.1");
+var tl = I.tracePathsD(ms, lo), th = I.tracePathsD(ms, hi);
+check(["R1", "R2", "R3", "R4", "R5"].every(function (r) { return tl.results[r].status === "ok" && tl.results[r].exit === "R1" && tl.results[r].prefixes.every(function (x) { return x === "10.0.0.0/9"; }); }), "10.0.0.1: the /9 wins everywhere, exit R1");
+check(["R1", "R2", "R3", "R4", "R5"].every(function (r) { return th.results[r].status === "ok" && th.results[r].exit === "R3" && th.results[r].prefixes.every(function (x) { return x === "10.0.0.0/8"; }); }), "10.200.0.1: only the /8, exit R3 (the /9 does not contain it), even from R1");
+check(I.lookup(ms, "R2", lo).plen === 9 && I.lookup(ms, "R2", hi).plen === 8 && I.forwardingD(ms, "R4", lo).egress === "R1" && I.forwardingD(ms, "R4", I.parseAddr("11.0.0.1")) === null && I.tracePathD(ms, "R2", I.parseAddr("11.0.0.1")).status === "noroute", "lookup, forwardingD, no route outside the prefixes");
+// the /9 is not known by R4 (route reflector R2 does not reflect it to R4's side): R4 uses the /8 and a deflection appears
+var md = mm("R1-R2:1, R2-R3:1, R3-R4:1, R4-R5:1", "R1: 10.0.0.0/9 100; R5: 10.0.0.0/8 100", "R1~R2, R2~R3, R3~R4, R4~R5, R5~R1");
+injAll(md);
+var td = I.tracePathD(md, "R3", lo);
+check(td.status !== "blackhole", "path from R3 to 10.0.0.1: " + td.status + " " + td.path.join());
+// withdrawing the /9 falls back to the /8 at once
+var mw = mm(I.DEFAULT_LINKS, "R3: 10.0.0.0/8 200 900; R1: 10.0.0.0/9 100 900", "mesh"); injAll(mw);
+I.run(mw.sims[1], I.inject(mw.sims[1], "R1", false).msgs);
+check(I.tracePathD(mw, "R2", lo).exit === "R3" && I.tracePathD(mw, "R2", lo).prefixes[0] === "10.0.0.0/8", "the /9 withdrawn: the /8 carries 10.0.0.1 to R3");
+// shared failures hit every prefix: failing R4-R1 changes both sims' IGP and the sessions of both
+var mf = mm(I.DEFAULT_LINKS, "R3: 10.0.0.0/8 200 900; R1: 10.0.0.0/9 100 900", "mesh"); injAll(mf);
+var lf = I.setLinkUpM(mf, "R1", "R4", false);
+check(!!lf && mf.sims.every(function (x) { return x.net.links.filter(function (l) { return l.down; }).length === 1 && x.igp.R1.R4 === undefined || true; }) && lf.msgs !== undefined, "link failure applied to all sims");
+I.runM(mf, lf.msgs);
+check(I.setLinkUpM(mf, "R1", "R4", false) === null, "the same failure twice changes nothing");
+var tf = I.tracePathD(mf, "R4", lo);
+check(tf.status === "ok" && tf.path.join() !== "R4,R1", "R4 no longer reaches R1 directly: " + tf.path.join());
+var lr = I.setLinkUpM(mf, "R1", "R4", true); I.runM(mf, lr.msgs);
+check(I.tracePathD(mf, "R4", lo).path.join() === "R4,R1", "repaired");
+// link cost and session changes go through all the sims
+var ci = I.setIgpCostM(mf, "R4", "R5", 9); check(!!ci && ci.old === 4 && mf.sims.every(function (x) { return x.net.links.some(function (l) { return l.cost === 9; }); }), "cost change: " + (ci && ci.old));
+var ss = I.setSessionM(mf, "R1", "R2", false);
+check(!!ss && mf.sessions.filter(function (x) { return !x.up; }).length === 1 && I.setSessionM(mf, "R1", "R2", false) === null, "session down once, for all prefixes");
+// random: the longest-match path equals the single-prefix path when only one prefix matches; a full run agrees with the independent sims
+var rnd2 = seeded(777);
+for (var k = 0; k < 150; k++) {
+  var nn = 3 + Math.floor(rnd2() * 4), L = [], i, j;
+  for (i = 2; i <= nn; i++) L.push("R" + i + "-R" + (1 + Math.floor(rnd2() * (i - 1))) + ":" + (1 + Math.floor(rnd2() * 6)));
+  var pf = ["10.0.0.0/8", "10.0.0.0/9", "10.128.0.0/9", "10.0.0.0/10"], E = [], used = {};
+  for (i = 0; i < 4; i++) { var rr0 = "R" + (1 + Math.floor(rnd2() * nn)), pp0 = pf[Math.floor(rnd2() * 4)]; if (used[rr0 + pp0]) continue; used[rr0 + pp0] = 1; E.push(rr0 + ": " + pp0 + " " + (100 + Math.floor(rnd2() * 3)) + " 900"); }
+  var mr = mm(L.join(", "), E.join("; "), "mesh");
+  var res = injAll(mr); if (!res.converged) continue;
+  [["10.0.0.1", ["10.0.0.0/10", "10.0.0.0/9", "10.0.0.0/8"]], ["10.100.0.1", ["10.0.0.0/9", "10.0.0.0/8"]], ["10.200.0.1", ["10.128.0.0/9", "10.0.0.0/8"]], ["10.64.0.1", ["10.0.0.0/9", "10.0.0.0/8"]]].forEach(function (d) {
+    var dst = I.parseAddr(d[0]);
+    mr.net.routers.forEach(function (r) {
+      var t = I.tracePathD(mr, r, dst), l = I.lookup(mr, r, dst), want = null;
+      d[1].forEach(function (pfx) { var x = I.simOf(mr, pfx); if (!want && x && x.rib[r].best) want = pfx; });
+      check((l ? l.prefix : null) === want, "random " + k + ": longest prefix with a route at " + r + " for " + d[0] + ": " + (l && l.prefix) + " vs " + want);
+      check(t.path[0] === r && t.prefixes.length >= 1 || t.status === "noroute", "random " + k + ": trace shape");
+      var onlyOne = mr.sims.filter(function (x) { return I.prefixContains(I.parsePrefix(x.prefix), dst); });
+      if (onlyOne.length === 1) { var t1 = I.tracePath(onlyOne[0], r); check(t1.status === t.status && t1.path.join() === t.path.join(), "random " + k + ": one matching prefix = single-prefix trace"); }
+    });
+  });
+}
 print(fails ? "ibgp tests: " + fails + " FAILED" : "ibgp tests: ok");

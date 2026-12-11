@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BGP/MPLS IP VPNs</title></head>
+<body style="font-family:sans-serif;max-width:800px;margin:1em auto;padding:0 1em">
+<h1>BGP/MPLS IP VPNs (RFC 4364)</h1>
+<div class="protocol-demo" data-protocol="vpn" data-links="PE1-P1:1, PE2-P1:3, PE3-P1:1" data-pe="PE1, PE2, PE3" data-rr="P1" data-positions="PE1:100,100; P1:350,180; PE2:100,280; PE3:600,180" data-vrfs="red1: rd=65000:1 rt=65000:1; red2: rd=65000:11 rt=65000:1" data-sites="CE1: PE1 red1 10.1.0.0/24 | PE2 red2 10.1.0.0/24; CE3: PE3 red1 10.3.0.0/24"></div>
+<script src="sphinx_protodemo/static/routing.js"></script>
+<script src="sphinx_protodemo/static/bgp.js"></script>
+<script src="sphinx_protodemo/static/ibgp.js"></script>
+<script src="sphinx_protodemo/static/vpn.js"></script>
+</body></html>

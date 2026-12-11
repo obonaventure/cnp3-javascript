@@ -39,6 +39,11 @@ several simulations that can be modified with their options, and the pages are g
    ibgp
    frr
    sr-mpls
+   srv6
+   srv6-vpn
+   srv6-evpn
+   srv6-dc
+   srv6-usid
    ibgp-sr
 
 .. toctree::
@@ -62,3 +67,5 @@ several simulations that can be modified with their options, and the pages are g
    mcast
    ssm
    pimsm
+   bier
+   bierte

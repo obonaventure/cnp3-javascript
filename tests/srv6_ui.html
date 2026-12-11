@@ -1,0 +1,41 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>srv6 UI test</title></head>
+<body>
+<div id="a" class="protocol-demo" data-protocol="srv6"></div>
+<div id="b" class="protocol-demo" data-protocol="srv6" data-src="A" data-dst="F" data-segments="C C>F" data-mode="encap"></div>
+<pre id="result">RUNNING</pre>
+<script src="../sphinx_protodemo/static/routing.js"></script>
+<script src="../sphinx_protodemo/static/frr.js"></script>
+<script src="../sphinx_protodemo/static/srv6.js"></script>
+<script>
+var out = [], fails = 0;
+function check(c, m) { if (!c) { fails++; out.push("FAIL: " + m); } }
+function click(el) { el.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+function $(id) { return document.getElementById(id); }
+function q(r, s) { return r.querySelector(s); }
+function qa(r, s) { return r.querySelectorAll(s); }
+function txt(el) { return el.textContent.replace(/\s+/g, " "); }
+function setSegs(r, v) { var i = q(r, ".s6-segs-in"); i.value = v; i.dispatchEvent(new Event("change", { bubbles: true })); }
+document.addEventListener("DOMContentLoaded", function () {
+try {
+  var a = $("a");
+  check(qa(a, ".fr-node").length === 6 && qa(a, ".fr-link").length === 7 && qa(a, ".s6-seg").length >= 6 + 14 && q(a, ".s6-segs-in").value === "", "6 routers, 7 links, palette of End and End.X segments");
+  check(/3 paths \(ECMP\)/.test(txt(q(a, ".s6-sum"))) && /all delivered/.test(txt(q(a, ".s6-sum"))), "plain IPv6 A → F: 3 ECMP paths");
+  setSegs(a, "C C>F");
+  check(/1 path/.test(txt(q(a, ".s6-sum"))) && /\+56 bytes/.test(txt(q(a, ".s6-sum"))) && qa(a, ".s6-chip").length >= 3, "[C, C>F]: one path, 56 bytes, chips on the links");
+  check(/SL := 1 - 1 = 0/.test(txt(a)) && /transit router, the SRH \(if any\) is ignored/.test(txt(a)) && /End.X: send the packet on the adjacency C→F/.test(txt(a)) && qa(a, ".s6-act").length >= 3, "End, End.X and transit explained; the active segment is highlighted");
+  check(/SL=2/.test(txt(q(a, ".s6-chips"))) && /DA C/.test(txt(q(a, ".s6-chips"))), "chips show DA and SL");
+  click(q(a, 'button[data-seg="B>E"]'));
+  check(q(a, ".s6-segs-in").value === "C C>F B>E" && /dropped|delivered/.test(txt(a)), "buttons append a segment");
+  setSegs(a, "Z"); check(/unknown router/.test(txt(q(a, ".rt-err") || a)) || /unknown router/.test(txt(a)), "an error for an unknown segment");
+  setSegs(a, "D>E E>B B>C C>F");
+  check(/cost 5/.test(txt(a)) && /steers the packet away/.test(txt(a)), "steering away from the shortest path");
+  click(qa(a, ".fr-node")[3]);
+  check(q(a, "select").value === "D" || /Source node D/.test(txt(a)), "click a router = source node");
+  var b = $("b");
+  check(/encapsulation/.test(txt(q(b, ".s6-sum"))) && /\+80 bytes/.test(txt(q(b, ".s6-sum"))) && /decapsulation/.test(txt(b)) && /inner IPv6/.test(txt(b)), "encapsulation: 80 bytes, decapsulation, inner packet");
+} catch (e) { fails++; out.push("EXCEPTION: " + e + " " + (e.stack || "")); }
+$("result").textContent = (fails ? "RESULT: FAILED\n" : "RESULT: ok\n") + out.join("\n");
+});
+</script>
+</body></html>
